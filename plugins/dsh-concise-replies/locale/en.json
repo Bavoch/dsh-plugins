@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Clear final results",
-    "description": "Clear final task results and contextual next-task suggestions in the empty composer, accepted with Tab."
+    "description": "See one live execution status per turn, then the final reply. Press Tab to accept a next-step suggestion in the empty composer."
   }
 }

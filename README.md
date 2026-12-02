@@ -1,54 +1,38 @@
-# DeepSeek Harness 社区插件
+# DeepSeek Harness 个人插件集
 
-为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供的独立插件，涵盖侧栏、会话、任务状态和额度显示。
+这是我按自己的使用习惯为 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 写的一组插件。它们主要用来简化工作区切换、长对话阅读和任务进展查看，也补上了额度显示、网页元素引用等我用得上的功能。每个插件都可以按需启用。
+
+## 插件一览
 
 | 插件 | 功能 |
 | --- | --- |
-| `general-session-picker` | 选择和添加工作区 |
-| `dsh-quota-bar` | 底部显示已登录账号的剩余额度 |
-| `dsh-project-icons` | 侧栏项目图标、会话状态靠右、标题悬停显示项目名和路径，侧栏可缩至 176 px |
-| `dsh-concise-replies` | 精炼的结果回复及输入框中的下一步建议 |
-| `dsh-running-prompt-status` | 对话按轮滚动翻页，当前轮标题显示状态和用时 |
-| `dsh-queue-expanded` | 展开排队中的消息 |
-| [`dsh-shared-rightbar`](plugins/dsh-shared-rightbar/README.md) | 同一工作区的会话共用右侧面板，适用于 `0.2.2-rc.5` |
-| [`dsh-plugin-publisher`](plugins/dsh-plugin-publisher/README.md) | 管理自研插件、发布 GitHub 版本，查看安装状态和发布包下载量 |
-| [`dsh-preview-element-context`](plugins/dsh-preview-element-context/README.md) | 点选右侧浏览器预览中的元素并添加到当前对话，适用于桌面版 `0.2.2-rc.5` |
+| [工作区选择器](plugins/general-session-picker/) | 新建会话时选择已有工作区，也可以从下拉菜单直接添加文件夹。 |
+| [项目图标与状态靠右](plugins/dsh-project-icons/) | 在左侧栏显示项目图标，把会话状态移到行尾。悬停会话标题可查看项目名称和路径，侧栏可缩至 176 像素。 |
+| [共用右侧面板](plugins/dsh-shared-rightbar/) | 在同一工作区内新建或切换会话时，保留右侧面板的展开状态、标签页和终端。 |
+| [精炼结果回复](plugins/dsh-concise-replies/) | 每轮用一条动态状态展示当前执行阶段，结束后直接显示最终答复。空输入框可显示下一步建议，按 Tab 填入草稿。 |
+| [消息阅读锚点](plugins/dsh-running-prompt-status/) | 按轮浏览长对话，当前轮的标题吸顶显示状态和用时。 |
+| [排队消息默认展开](plugins/dsh-queue-expanded/) | 完整列出待发送的消息，方便逐条查看、编辑或移除。 |
+| [预览元素引用](plugins/dsh-preview-element-context/) | 点选右侧浏览器预览中的网页元素，将它作为引用加入当前对话的输入框。 |
+| [底部状态栏 · 剩余额度](plugins/dsh-quota-bar/) | 在窗口底部显示已登录模型账号的剩余额度，方便在对话中随时查看。 |
+| [插件发布管理](plugins/dsh-plugin-publisher/) | 在侧栏的「我的插件」中管理自己开发的插件，查看安装状态、发布 GitHub 版本，并查看各版本的下载量。 |
 
-## 安装到另一台设备
+## 安装
 
-克隆仓库，或从 GitHub 下载 ZIP 并解压。打开 DSH 的「插件 → 添加插件」，填入 `plugins` 下所需插件目录的绝对路径。安装完成后启用。
+当前插件清单声明的 DSH 版本为 `0.2.2-rc.5`。
 
-如果使用 macOS 终端，先在 DSH 应用菜单的「管理 dsh 命令」安装命令行工具。打开过 DSH 桌面版并完全退出后，可以批量安装。如果当前版本与表中的个别插件不兼容，请指定要安装的插件目录。
+克隆本仓库，或从 GitHub 下载源码 ZIP 并解压。在 DSH 中打开「插件 → 添加插件」，填入 `plugins/` 下对应插件目录的绝对路径，再启用插件。
+
+macOS 用户也可以在 DSH 应用菜单的「管理 dsh 命令」中安装命令行工具。完全退出桌面应用后，在仓库根目录运行以下命令批量添加，再重新打开 DSH。
 
 ```sh
-git clone https://github.com/Bavoch/dsh-plugins.git
-cd dsh-plugins
 dsh plugin --profile desktop add "$PWD"/plugins/*
 ```
 
-安装后重新打开 DSH。Web 版把命令里的 `desktop` 改为实际使用的 profile。DSH 链接到克隆目录，如果用 Git 克隆，后续可以在该目录运行 `git pull` 更新，再重启 DSH。
+Web 版可将 `desktop` 换成实际使用的配置名。通过 Git 克隆安装的插件可以在仓库中运行 `git pull` 更新，然后重启 DSH。
 
-已安装旧版「标题气泡显示项目」（`@local/dsh-title-project-tip`）时，请先在 DSH 插件管理中卸载它，再更新仓库并重启 DSH。该功能现在由「项目图标与状态靠右」提供。
-
-额度插件读取目标设备的登录状态。Antigravity 额度查询需要在 DSH Host 环境设置 `DSH_ANTIGRAVITY_CLIENT_ID` 和 `DSH_ANTIGRAVITY_CLIENT_SECRET`。精炼回复的配套折叠选项见[插件说明](plugins/dsh-concise-replies/README.md)。
-
-## 发布前检查
-
-本地开发继续通过 DSH 的「添加插件」链接源码目录。各插件在自己的清单中声明已验证的 DSH 版本，在中英文 locale 的 `meta.title` 和 `meta.description` 中声明显示名称和描述。
-
-先安装检查脚本的依赖，再用已安装的 DeepSeek Harness 桌面版检查。需要 Node.js 22.12 或以上，以及支持 `git archive --mtime` 的 Git。Windows 和 macOS 默认使用标准位置的桌面版，其他安装路径可传 `--desktop` 和可执行文件的绝对路径。
-
-```sh
-npm ci
-npm run check:release -- dsh-preview-element-context
-```
-
-默认检查已提交的插件目录。省略目录名会检查全部插件。开发期间可加 `--worktree` 检查当前源码，包括尚未跟踪的插件文件，且无需暂存或提交。发布时，源码树必须和通过检查的快照一致。
-
-在 Windows PowerShell 中，带参数时用 `npm.cmd run check:release -- --worktree`，以便把参数原样交给检查脚本。当前 9 个插件均在桌面版 `0.2.2-rc.5` 通过了安装和启用检查。
-
-检查会核对清单、双语元数据和包内文件，生成与发布器相同的 `.tgz`，然后用独立的 DSH 配置和桌面用户数据安装，确认插件已启用并且组件无加载错误。检查结果和安装包写入仓库忽略的 `.dsh-release-check/`。发布器会核对源码树和摘要，并上传通过检查的那份包。检查流程只在本地运行。
+- 已安装旧版「标题气泡显示项目」的用户，请先卸载旧插件。该功能已并入「项目图标与状态靠右」。
+- 查询 Antigravity 额度需要在 DSH Host 环境中设置 `DSH_ANTIGRAVITY_CLIENT_ID` 和 `DSH_ANTIGRAVITY_CLIENT_SECRET`。
 
 ## 反馈与许可
 
-欢迎通过 [Issues](https://github.com/Bavoch/dsh-plugins/issues) 反馈问题，并注明 DSH 版本和插件名称。项目采用 [MIT 许可](LICENSE)。
+遇到问题可在 [GitHub Issues](https://github.com/Bavoch/dsh-plugins/issues) 中附上插件名称和 DSH 版本。项目采用 [MIT 许可](LICENSE)。

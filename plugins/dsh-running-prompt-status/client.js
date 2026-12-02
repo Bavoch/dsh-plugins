@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const TRANSCRIPT_ECHO = '[data-submission-echo]:not([data-pending-steering])';
     const MESSAGE_SELECTOR = `[data-chat-flow-kind="user"][data-chat-turn], ${TRANSCRIPT_ECHO}`;
     const TURN_ROW = '[data-chat-flow-kind], [data-chat-group-key], [data-submission-echo], [data-pending-steering], [data-chat-running]';
-    const WORK_SUMMARY_ROW = '[data-chat-flow-kind="turn-process"], [data-step-process]';
+    const WORK_SUMMARY_ROW = '[data-chat-flow-kind="turn-process"]:not(:has([data-dsh-execution-inspect])), [data-step-process]';
     const TITLE_INSET = 8;
     const IMAGE_ATTACHMENTS = '[data-message-attachments]';
     const TITLE_LAYOUT = '[data-dsh-task-title-layout]';

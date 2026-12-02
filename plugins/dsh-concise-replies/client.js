@@ -2,16 +2,51 @@ window.__ModuleLoader__.load({
   id: '@local/dsh-concise-replies',
   factory(require) {
     const React = require('react');
-    const { createElement: h } = React;
+    const { createElement: h, useSyncExternalStore } = React;
+    const { Button, IconClockOutlineRegular, StateDot } = require('@deepseek-ai/dsh-client-ui-primitives');
     const { createPortal } = require('react-dom');
     const NS = 'concise-reply-outcomes';
     const dismissedNextTasks = new Set();
+    const EMPTY_SOURCE = { subscribe: () => () => {}, getSnapshot: () => undefined };
+    const ACTIVITY_STAGE = {
+      context: 'context', read: 'read', readImage: 'read', search: 'read',
+      write: 'edit', edit: 'edit', commands: 'command', code: 'command',
+      webSearch: 'research', webFetch: 'research', subagents: 'delegate',
+      plan: 'plan', questions: 'work', tools: 'work',
+    };
+    const PENDING_STAGE = { approval: 'approval', question: 'question', 'plan-review': 'review' };
+    const PROCESS_ROWS = ':is([data-step-process], [data-chat-flow-kind="tool-call"], [data-chat-flow-kind="context"],'
+      + ' [data-chat-flow-kind="model-retry"], [data-chat-flow-kind="compaction"], [data-chat-flow-kind="system-prompt"])';
+
     const reasons = {
       aborted: 'stopped', interrupted: 'interrupted', error: 'failed',
-      'max-tokens': 'limited', blocked: 'blocked',
+      blocked: 'blocked',
     };
 
     const STYLE = `
+[data-dsh-execution-seat] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dsw-spacing-sm, 8px);
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+[data-dsh-execution-seat][data-quiet] { display: none; }
+[data-dsh-execution-stage] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dsw-spacing-sm, 8px);
+  min-block-size: 28px;
+  padding-block: 3px;
+  box-sizing: border-box;
+}
+[data-dsh-execution-stage] > [aria-hidden] { align-self: center; }
+[data-dsh-execution-time] { font-variant-numeric: tabular-nums; }
+[data-dsh-native-task-titles] [data-dsh-execution-time] { display: none; }
+
 [data-dsh-next-task-visible] [data-composer-placeholder] { visibility: hidden; }
 /* Let the suggestion and editor share a row so wrapping expands the input only as needed. */
 [data-input-scroll] > :has(> .dsh-nt-placeholder) {
@@ -34,188 +69,7 @@ window.__ModuleLoader__.load({
   overflow-wrap: anywhere;
 }
 [data-composer-input][data-composer-composing] ~ .dsh-nt-placeholder { visibility: hidden; }
-
-.dsh-plain-step {
-  margin: 0;
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: 1.65;
-  color: var(--dsw-alias-label-secondary);
-}
-.dsh-plain-step [data-step-tone="active"] { color: var(--dsw-alias-label-deep-diving); }
-.dsh-plain-step [data-step-tone="attention"] { color: var(--dsw-alias-state-warn-primary); }
-.dsh-plain-step [data-step-tone="error"] { color: var(--dsw-alias-state-error-primary); }
-.dsh-plain-step__action {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--dsw-alias-label-deep-diving);
-  font: inherit;
-  cursor: pointer;
-}
-.dsh-plain-step__action:is(:hover, :focus-visible) { text-decoration: underline; }
-.dsh-plain-step__children { display: grid; gap: 4px; margin: 4px 0 0; padding-inline-start: 1.25em; }
-[data-chat-flow-kind="tool-call"]:has(> [data-slot="conversation.chat.node"] > [data-dsh-merged-step]) {
-  display: none;
-}
-
-/* The native compact group title can include the live tool argument summary. */
-[data-step-process] {
-  --dsh-plain-group-title: "Work steps";
-}
-[data-step-process]:lang(zh) { --dsh-plain-group-title: "执行步骤"; }
-[data-step-process] button[data-process-activity] > :not(:has([data-step-process-icon])) { display: none; }
-[data-step-process] button[data-process-activity]::after { content: var(--dsh-plain-group-title); }
-[data-step-process] button[data-process-activity] [data-step-process-icon] { display: none; }
-[data-step-process] button[data-process-activity] [data-step-process-chevron] { opacity: 1; }
-[data-chat-flow-kind="turn-process"] [data-turn-process] { border-bottom: 0; }
-
-/* The reasoning disclosure has a native preview separate from its body slot. */
-[data-slot="conversation.chat.node"] [data-variant="think"] { display: none; }
-[data-slot="conversation.chat.node"] [data-variant="think"][data-state="running"] {
-  display: block;
-  color: var(--dsw-alias-label-deep-diving);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: 1.65;
-}
-[data-slot="conversation.chat.node"] [data-variant="think"][data-state="running"] > * { display: none; }
-[data-slot="conversation.chat.node"] [data-variant="think"][data-state="running"]::before { content: "Reviewing the request"; }
-[data-slot="conversation.chat.node"] [data-variant="think"][data-state="running"]:lang(zh)::before { content: "正在梳理任务"; }
-
-[data-chat-flow-kind="assistant-step"] [data-slot="conversation.chat.node"] > div > div > span:last-child {
-  padding: 0;
-  border-radius: 0;
-  background: none;
-  color: var(--dsw-alias-state-warn-primary);
-}
 `;
-
-    // Match only known names. Tool arguments, command descriptions, and output
-    // can all contain command text, including in errors and saved history.
-    const actions = new Map(Object.entries({
-      read: 'read', read_image: 'read', glob: 'find', grep: 'find',
-      web_search: 'research', web_fetch: 'research',
-      write: 'update', edit: 'update', apply_patch: 'update',
-      office_render: 'document', office_convert: 'document', office_recalculate: 'document',
-      subagent: 'delegate', subagent_fork: 'delegate', wait_agent: 'wait',
-      ask_user_question: 'question',
-    }));
-    const routineActions = new Set(['find', 'read', 'research']);
-    const stepGroups = new WeakMap();
-
-    function toolAction(block) {
-      return actions.get('kind' in block ? block.call?.name : block.name) ?? 'work';
-    }
-
-    function stepState(block) {
-      if (!('kind' in block)) return block.phase === 'preparing' ? 'preparing' : 'running';
-      if (block.error?.code === 'interrupted') return 'stopped';
-      return block.isError || block.meta?.stopped === true ? 'issue' : undefined;
-    }
-
-    function StepText({ state, children }) {
-      const tone = state === 'issue' ? 'error' : state === 'stopped' ? 'attention' : state ? 'active' : undefined;
-      return h('p', { className: 'dsh-plain-step' }, h('span', { 'data-step-tone': tone }, children));
-    }
-
-    function Operation({ block, canAnswer, showQuestion, t }) {
-      const state = stepState(block);
-      const action = toolAction(block);
-      const label = canAnswer(block.callId)
-        ? h('button', {
-          type: 'button', className: 'dsh-plain-step__action', onClick: () => showQuestion(block.callId),
-        }, t('step.answer'))
-        : [t(`action.${action}`), state && t(`step.${state}`)].filter(Boolean).join(' · ');
-      return h('div', { 'data-chat-anchor-key': `call:${block.callId}`, 'data-chat-call-id': block.callId },
-        h(StepText, { state }, label),
-        block.subCalls?.length > 0 && h('ul', { className: 'dsh-plain-step__children' },
-          block.subCalls.map(child => h('li', { key: child.callId },
-            h(Operation, { block: child, canAnswer, showQuestion, t })))));
-    }
-
-    function isRoutine(block, canAnswer) {
-      const state = stepState(block);
-      return routineActions.has(toolAction(block)) && state !== 'issue' && state !== 'stopped'
-        && !block.subCalls?.length && !canAnswer(block.callId);
-    }
-
-    function isReasoningOnly(node) {
-      return node.kind === 'assistant-step' && node.data.blocks.every(block =>
-        block.kind === 'reasoning' || block.kind === 'tool-call' || (block.kind === 'text' && !block.text.trim()));
-    }
-
-    function groupRoutineSteps(nodes, keys, canAnswer) {
-      const groups = new Map();
-      let group;
-      for (const key of keys) {
-        const node = nodes.get(key);
-        if (!node || node.visibility === 'hidden' || isReasoningOnly(node)) continue;
-        const block = node.kind === 'tool-call' && node.data.root;
-        if (!block || node.groupTree || !isRoutine(block, canAnswer)) {
-          group = undefined;
-          continue;
-        }
-        group ??= { first: key, size: 0, actions: new Set(), state: undefined };
-        group.size += 1;
-        group.actions.add(toolAction(block));
-        const state = stepState(block);
-        if (state === 'running' || group.state === undefined) group.state = state;
-        groups.set(key, group);
-      }
-      return groups;
-    }
-
-    function RoutineWorkStep({ node, turn, useChat, questions, ...operation }) {
-      const nodes = useChat(snapshot => snapshot.nodes);
-      const keys = useChat(snapshot => snapshot.locations.getTurn(turn));
-      const tools = nodes.turnDataSource(turn, 'tool-call');
-      const replies = nodes.turnDataSource(turn, 'assistant-step');
-      const toolData = React.useSyncExternalStore(tools.subscribe, tools.getSnapshot);
-      const replyData = React.useSyncExternalStore(replies.subscribe, replies.getSnapshot);
-
-      // The native sources are shared by all tool rows in a turn.
-      let cached = stepGroups.get(tools);
-      if (cached?.keys !== keys || cached?.toolData !== toolData || cached?.replyData !== replyData
-        || cached?.questions !== questions) {
-        cached = { keys, toolData, replyData, questions, groups: groupRoutineSteps(nodes, keys, operation.canAnswer) };
-        stepGroups.set(tools, cached);
-      }
-      const group = cached.groups.get(node.key);
-      if (!group || group.size === 1) return h(Operation, operation);
-      if (group.first !== node.key) return h('span', { 'data-dsh-merged-step': '', hidden: true });
-
-      const { block, t } = operation;
-      const labels = [...group.actions].map(action => t(`action.${action}`));
-      if (group.state) labels.push(t(`step.${group.state}`));
-      return h('div', { 'data-chat-anchor-key': `call:${block.callId}`, 'data-chat-call-id': block.callId },
-        h(StepText, { state: group.state }, labels.join(' · ')));
-    }
-
-    function WorkStep({ node, useChat, useProjection, showQuestion, t }) {
-      const questions = useProjection('userQuestions', view => view?.active);
-      const operation = {
-        block: node.data.root,
-        canAnswer: id => questions?.some(question => question.callId === id) ?? false,
-        showQuestion,
-        t,
-      };
-      const turn = node.location?.turn?.turn;
-      if (turn === undefined || !useChat || node.groupTree || !isRoutine(operation.block, operation.canAnswer)) {
-        return h(Operation, operation);
-      }
-      return h(RoutineWorkStep, { node, turn, useChat, questions, ...operation });
-    }
-
-    function RetryNotice({ node, t }) {
-      return node.data.current.retryState === 'scheduled'
-        ? h(StepText, { state: 'running' }, t('step.retry')) : null;
-    }
-
-    function SignInNotice({ node, t }) {
-      return node.data.code === 'ACCOUNT_SIGNED_OUT'
-        ? h(StepText, { state: 'issue' }, t('step.signIn')) : null;
-    }
-
-    const HideDetail = () => null;
 
     function NextTaskHint({ useChat, useSession, useInput, inputActions, useAccess, sessionId, t }) {
       const timeline = useChat(snapshot => snapshot.timeline);
@@ -329,9 +183,142 @@ window.__ModuleLoader__.load({
         h('span', { className: 'dsh-nt-text' }, hint.text)), dom.target));
     }
 
+    function latestGroupSource(snapshot, turnNumber) {
+      const view = snapshot.views.grouped('chat');
+      if (!view) return EMPTY_SOURCE;
+      for (let index = view.entries.length - 1; index >= 0; index--) {
+        const entry = view.entries[index];
+        if (entry.kind !== 'group') continue;
+        const source = view.groupSource(entry.key);
+        const turn = source.getSnapshot()?.data.turn;
+        if (turn === turnNumber) return source;
+        if (turn !== undefined && turn < turnNumber) break;
+      }
+      return EMPTY_SOURCE;
+    }
+
+    function useTurnNodes(useChat, turn, kind) {
+      const source = useChat(snapshot => snapshot.nodes.turnDataSource(turn, kind));
+      return useSyncExternalStore(source.subscribe, source.getSnapshot);
+    }
+
+    function ExecutionStage({ turn, useChat, useConversation, pending, hasQuestion, t }) {
+      const group = useConversation(snapshot => latestGroupSource(snapshot, turn));
+      const summary = useSyncExternalStore(group.subscribe, group.getSnapshot)?.data.summary;
+      const retry = useTurnNodes(useChat, turn, 'model-retry').at(-1)?.current.retryState === 'scheduled';
+      const assistant = useTurnNodes(useChat, turn, 'assistant-step').at(-1);
+      const writing = assistant?.status === 'running' && assistant.blocks.some(block =>
+        (block.kind === 'text' && block.text.trim() !== '') || block.kind === 'image');
+      const phase = PENDING_STAGE[pending] ?? (hasQuestion ? 'question' : undefined)
+        ?? (retry ? 'retry' : ACTIVITY_STAGE[summary?.running])
+        ?? (writing ? 'reply' : undefined)
+        ?? (summary?.counts[0]?.kind === 'context' ? 'context' : undefined)
+        ?? (summary || assistant ? 'work' : 'prepare');
+      const immediate = Boolean(PENDING_STAGE[pending]) || hasQuestion || retry;
+      const [displayed, setDisplayed] = React.useState(phase);
+      React.useEffect(() => {
+        if (displayed === phase) return undefined;
+        const timer = setTimeout(() => setDisplayed(phase), immediate ? 0 : 200);
+        return () => clearTimeout(timer);
+      }, [phase, immediate, displayed]);
+      const visiblePhase = immediate ? phase : displayed;
+      const waiting = visiblePhase === 'approval' || visiblePhase === 'question' || visiblePhase === 'review';
+      return h('span', { role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-stage': visiblePhase },
+        h(StateDot, { state: waiting ? 'warning' : 'ongoing', size: 14 }),
+        h('span', null, t('stage.' + visiblePhase)));
+    }
+
+    function containsCall(root, callId) {
+      return root.callId === callId || root.subCalls?.some(child => containsCall(child, callId));
+    }
+
+    function questionReplyQueued(inbox, callId) {
+      return [inbox?.['next-step'], inbox?.['next-turn']].some(messages => messages?.some(message =>
+        message.source?.kind === 'user-question-reply' && message.source.callId === callId));
+    }
+
+    function answerKey(snapshot, turn, answerStep) {
+      if (answerStep == null) return undefined;
+      return snapshot.locations.getStep(turn, answerStep).find(key => snapshot.nodes.get(key)?.kind === 'assistant-step');
+    }
+
+    function ExecutionRecord({ callId, inspectCall, start, end, t }) {
+      const elapsed = Number.isFinite(start) && Number.isFinite(end)
+        ? Math.max(1, Math.floor((end - start) / 1000)) : undefined;
+      let duration;
+      if (elapsed !== undefined && typeof Intl.DurationFormat === 'function') {
+        const format = new Intl.DurationFormat(document.documentElement.lang || undefined, { style: 'short' });
+        duration = format.format({
+          hours: Math.floor(elapsed / 3600), minutes: Math.floor(elapsed / 60) % 60, seconds: elapsed % 60,
+        });
+      }
+      return h(React.Fragment, null,
+        h(Button, {
+          size: 'sm', variant: 'ghost', icon: h(IconClockOutlineRegular),
+          'data-dsh-execution-inspect': '', onClick: () => inspectCall(callId),
+        }, t('inspectTurn')),
+        duration && h('time', { dateTime: `PT${elapsed}S`, 'data-dsh-execution-time': '' },
+          t('elapsed', { duration })));
+    }
+
+    function ExecutionSummary({
+      node, useChat, useConversation, useSessionStatus, useProjection, sessionId, inspectCall, reopenQuestion, t,
+    }) {
+      const turnNumber = node.data.turn;
+      const turn = useChat(snapshot => snapshot.timeline.turns.get(turnNumber));
+      const latest = useChat(snapshot => snapshot.timeline.turnOrder.at(-1) === turnNumber);
+      const live = latest && turn?.status === 'open';
+      const closingStep = turn?.status === 'closed' && turn.end?.data.reason.kind !== 'completed'
+        ? turn.steps.at(-1)?.step : undefined;
+      const reply = useChat(snapshot => answerKey(snapshot, turnNumber, node.data.answerStep ?? closingStep));
+      const calls = useTurnNodes(useChat, turnNumber, 'tool-call');
+      const inbox = useProjection('inbox', view => calls.length === 0 ? undefined : view);
+      const question = useProjection('userQuestions', view => view?.active.findLast(({ callId }) =>
+        !questionReplyQueued(inbox, callId) && calls.some(({ root }) => containsCall(root, callId))));
+      const pending = useSessionStatus(map => latest || question ? map.get(sessionId)?.pendingInteraction?.kind : undefined);
+      const blockingPending = pending === 'question' && question?.state === 'continued' ? undefined : pending;
+      const canReopen = question !== undefined && pending === undefined;
+      const showingStage = live && reply === undefined;
+      const recordedCall = turn?.status === 'closed' && typeof inspectCall === 'function' && !canReopen
+        ? calls.find(({ root }) => root.call != null)?.root.callId : undefined;
+      const id = React.useId();
+      // The native keyed slot owns the row. Scope visibility to its seat so parallel sessions keep their own replies.
+      const seat = ':is([data-chat-flow], [data-slot="conversation.chat.flow"]):has(> '
+        + `[data-chat-flow-kind="turn-process"] [data-dsh-execution-seat=${CSS.escape(id)}])`;
+      const rows = `${seat} > [data-chat-turn="${turnNumber}"]`;
+      const replySelector = reply === undefined ? '' : `[data-chat-node-key=${CSS.escape(reply)}]`;
+      const retainReply = replySelector ? `:not(${replySelector})` : '';
+      const prose = `${rows}${replySelector} [data-text-interaction-source]`;
+      const styles = `
+${rows}${PROCESS_ROWS},
+${rows}[data-chat-flow-kind="assistant-step"]${retainReply},
+${rows}[data-chat-flow-kind="turn-process"]:has([data-dsh-execution-seat][data-quiet]),
+${seat} > [data-chat-running] { display: none !important; }
+${replySelector ? `
+${prose} > :where(p, ul, ol, blockquote) { max-inline-size: 76ch; }
+${prose} p { text-wrap: pretty; }
+${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
+` : ''}
+`;
+
+      return h('div', {
+        'data-dsh-execution-seat': id,
+        'data-quiet': !showingStage && !canReopen && recordedCall === undefined ? '' : undefined,
+      },
+      h('style', null, styles),
+      showingStage && h(ExecutionStage, {
+        turn: turnNumber, useChat, useConversation, pending: blockingPending, hasQuestion: question?.state === 'open', t,
+      }),
+      canReopen && h(Button, { size: 'sm', variant: 'ghost', onClick: () => reopenQuestion(question.callId) }, t('openQuestion')),
+      recordedCall !== undefined && h(ExecutionRecord, {
+        callId: recordedCall, inspectCall, start: turn.start?.time, end: turn.end?.time, t,
+      }));
+    }
+
     function UnfinishedResult({ turn, t }) {
       const reason = turn.end?.data?.reason?.kind;
-      if (reason === undefined || reason === 'completed' || reason === 'forked') return null;
+      // The native output-limit notice already explains the incomplete reply and how to continue.
+      if (reason === undefined || reason === 'completed' || reason === 'forked' || reason === 'max-tokens') return null;
       // A cancelled or failed turn cannot ask the model for a closing reply. Never infer success from its last progress message.
       return h('p', {
         'data-dsh-unfinished-result': reason,
@@ -356,50 +343,50 @@ window.__ModuleLoader__.load({
               stopped: '任务已停止，结果尚未确认。此前的操作可能已生效。',
               interrupted: '任务中断，结果尚未确认。此前的操作可能已生效。',
               failed: '任务遇到问题，结果尚未确认。此前的操作可能已生效。',
-              limited: '本轮已达到回复上限，结果可能不完整。',
               blocked: '任务暂时无法继续，结果尚未确认。',
               unknown: '任务提前结束，结果尚未确认。',
-              'action.read': '查看资料',
-              'action.find': '查找相关内容',
-              'action.research': '查阅网上资料',
-              'action.update': '修改相关文件',
-              'action.document': '处理文档',
-              'action.delegate': '安排部分工作',
-              'action.wait': '等待其他步骤完成',
-              'action.question': '询问用户',
-              'action.work': '处理任务',
-              'step.preparing': '准备中',
-              'step.running': '进行中',
-              'step.stopped': '已停止',
-              'step.issue': '遇到问题',
-              'step.answer': '有问题需要你回答',
-              'step.retry': '暂时遇到问题，正在重试',
-              'step.signIn': '账号已退出，请重新登录后继续。',
+              'stage.prepare': '正在准备任务',
+              'stage.context': '正在准备任务上下文',
+              'stage.read': '正在查看相关资料',
+              'stage.edit': '正在修改文件',
+              'stage.command': '正在运行命令',
+              'stage.research': '正在查阅网页',
+              'stage.delegate': '正在处理分派的任务',
+              'stage.plan': '正在整理任务计划',
+              'stage.retry': '正在重试',
+              'stage.reply': '正在整理回复',
+              'stage.work': '正在处理任务',
+              'stage.approval': '等待你的授权',
+              'stage.question': '等待你的回复',
+              'stage.review': '等待你确认方案',
+              openQuestion: '查看问题',
+              inspectTurn: '查看本轮轨迹',
+              elapsed: '用时 {duration}',
               'nextTask.description': 'AI 建议的下一步任务',
             }));
             disposers.push(ctx.locale.register(NS, 'en', {
               stopped: 'The task was stopped before the result was confirmed. Earlier changes may already be in effect.',
               interrupted: 'The task was interrupted. Earlier changes may already be in effect.',
               failed: 'The task ran into a problem. Earlier changes may already be in effect.',
-              limited: 'The reply reached its length limit. The result may be incomplete.',
               blocked: 'The task could not continue. The result is unconfirmed.',
               unknown: 'The task ended early. The result is unconfirmed.',
-              'action.read': 'Review materials',
-              'action.find': 'Look for relevant information',
-              'action.research': 'Consult online sources',
-              'action.update': 'Update files',
-              'action.document': 'Work on the document',
-              'action.delegate': 'Assign part of the work',
-              'action.wait': 'Wait for related work',
-              'action.question': 'Ask a question',
-              'action.work': 'Work on the task',
-              'step.preparing': 'Getting ready',
-              'step.running': 'In progress',
-              'step.stopped': 'Stopped',
-              'step.issue': 'Ran into a problem',
-              'step.answer': 'A question needs your answer',
-              'step.retry': 'Retrying after a temporary problem',
-              'step.signIn': 'Sign back in to continue.',
+              'stage.prepare': 'Preparing the task',
+              'stage.context': 'Preparing the task context',
+              'stage.read': 'Reviewing relevant material',
+              'stage.edit': 'Updating files',
+              'stage.command': 'Running commands',
+              'stage.research': 'Checking online sources',
+              'stage.delegate': 'Working on delegated tasks',
+              'stage.plan': 'Preparing a plan',
+              'stage.retry': 'Retrying',
+              'stage.reply': 'Preparing the reply',
+              'stage.work': 'Working on the task',
+              'stage.approval': 'Waiting for your approval',
+              'stage.question': 'Waiting for your reply',
+              'stage.review': 'Waiting for your review',
+              openQuestion: 'Open question',
+              inspectTurn: 'View turn activity',
+              elapsed: 'Ran for {duration}',
               'nextTask.description': 'AI-suggested next task',
             }));
           } catch (error) {
@@ -415,26 +402,14 @@ window.__ModuleLoader__.load({
           style.textContent = STYLE;
           document.head.append(style);
           return () => style.remove();
-        }, 'concise-replies: presentation styles');
+        }, 'concise-replies: chat styles');
 
-        ctx.slots.inject('conversation.chat.node', function* () {
-          const name = 'conversation.chat.node';
-          yield ctx.slots.register({
-            name, key: 'tool-call', priority: -1, locale: NS,
-            inject: sessionId => ({
-              showQuestion: callId => ctx.get('userQuestionPanels')?.reveal(sessionId, callId) ?? false,
-            }),
-          }, WorkStep);
-          yield ctx.slots.register({ name, key: 'model-retry', priority: -1, locale: NS }, RetryNotice);
-          yield ctx.slots.register({ name, key: 'turn-error', priority: -1, locale: NS }, SignInNotice);
-          for (const key of ['context', 'system-prompt', 'compaction', 'turn-max-tokens', 'unknown']) {
-            yield ctx.slots.register({ name, key, priority: -1 }, HideDetail);
-          }
-        });
-
-        ctx.slots.inject('conversation.chat.reasoning.body', () => ctx.slots.register({
-          name: 'conversation.chat.reasoning.body', priority: -1,
-        }, HideDetail));
+        ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+          name: 'conversation.chat.node', key: 'turn-process', priority: -1, locale: NS,
+          inject: sessionId => ({
+            reopenQuestion: callId => ctx.get('userQuestionPanels')?.reveal(sessionId, callId),
+          }),
+        }, ExecutionSummary));
 
         ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
           name: 'conversation.input.overlay', id: 'concise-next-task', locale: NS,
