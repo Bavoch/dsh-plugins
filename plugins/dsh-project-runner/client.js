@@ -1,0 +1,417 @@
+window.__ModuleLoader__.load({
+  id: '@local/dsh-project-runner',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const id = 'project-runner';
+    const endpoint = '/api/dsh-project-runner';
+    const providerId = '@local/dsh-project-runner';
+    const changes = new EventTarget();
+    const requestedPreviews = new WeakMap();
+    const zh = {
+      title: '项目运行管理', refresh: '刷新', loading: '正在读取项目…', empty: '暂无工作区，可从左侧栏添加',
+      run: '运行', stop: '停止', running: '运行中', starting: '启动中', stopping: '停止中',
+      checkingEnvironment: '检查环境', installingRuntime: '安装 Node.js', preparingManager: '准备包管理器',
+      installingDependencies: '安装依赖', installingElectron: '安装 Electron', preparationFailed: '运行环境准备失败',
+      idle: '未运行', stopped: '已停止', exited: '已退出', failed: '运行失败',
+      directory: '目录', runCommand: '运行命令', log: '错误输出',
+      noCommand: '未识别到运行命令，请检查根目录 package.json 中的 dev、start 或 serve 脚本', missingDirectory: '目录已不存在', unreadableManifest: '无法读取 package.json',
+      unsupportedManager: '暂不支持此包管理器', projectRemoved: '项目已移除，请刷新', alreadyRunning: '项目已在运行',
+      commandChanged: '运行命令已变更，请刷新后重试', startFailed: '无法启动进程', processFailed: '进程异常退出',
+      exitUnknown: '无法确认进程已退出，可尝试停止', stopFailed: '停止失败，可重试', invalidRequest: '操作无效',
+      unavailable: '项目运行管理不可用', unexpected: '操作失败，请重试', loadFailed: '无法读取项目，请刷新重试',
+      guideTitle: '项目运行', noSessionProject: '当前会话未关联项目', preview: '打开预览', runAddress: '运行地址',
+      waitingPreview: '等待预览就绪…', noPreview: '未检测到可访问的本机预览地址', previewFailed: '无法打开内置浏览器',
+    };
+    const en = {
+      title: 'Project runner', refresh: 'Refresh', loading: 'Loading projects…', empty: 'Add a workspace from the left sidebar.',
+      run: 'Run', stop: 'Stop', running: 'Running', starting: 'Starting', stopping: 'Stopping',
+      checkingEnvironment: 'Checking environment', installingRuntime: 'Installing Node.js', preparingManager: 'Preparing package manager',
+      installingDependencies: 'Installing dependencies', installingElectron: 'Installing Electron', preparationFailed: 'Could not prepare the environment',
+      idle: 'Idle', stopped: 'Stopped', exited: 'Exited', failed: 'Run failed',
+      directory: 'Directory', runCommand: 'Run command', log: 'Error output',
+      noCommand: 'No run command detected. Check for dev, start, or serve in the root package.json.', missingDirectory: 'Directory is missing', unreadableManifest: 'Could not read package.json',
+      unsupportedManager: 'Unsupported package manager', projectRemoved: 'Project was removed. Refresh the list.', alreadyRunning: 'The project is already running',
+      commandChanged: 'The run command changed. Refresh and try again.', startFailed: 'Could not start the process', processFailed: 'The process exited with an error',
+      exitUnknown: 'Process exit could not be verified. Try stopping it.', stopFailed: 'Could not stop the process. Try again.', invalidRequest: 'Invalid operation',
+      unavailable: 'Project runner is unavailable', unexpected: 'Operation failed. Try again.', loadFailed: 'Could not load projects. Refresh and try again.',
+      guideTitle: 'Run project', noSessionProject: 'This session has no workspace', preview: 'Open preview', runAddress: 'Run address',
+      waitingPreview: 'Waiting for the preview…', noPreview: 'No reachable local preview address detected', previewFailed: 'Could not open the sidebar browser',
+    };
+    const active = new Set(['starting', 'running', 'stopping']);
+    const css = `
+      .dpr-panel { height: 100%; min-width: 0; overflow: auto; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); }
+      .dpr-inner { max-width: 800px; margin-inline: auto; padding: 16px; container-type: inline-size; }
+      .dpr-head, .dpr-row-head, .dpr-row-actions { display: flex; align-items: center; flex-wrap: wrap; }
+      .dpr-head { justify-content: space-between; gap: 8px; margin-bottom: 16px; }
+      .dpr-head h1 { margin: 0; font-size: 18px; line-height: 26px; }
+      .dpr-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .dpr-row { padding-block: 8px; border-bottom: 1px solid var(--dsw-alias-border-l1); overflow-wrap: anywhere; }
+      .dpr-row-head { gap: 4px 12px; min-height: 32px; }
+      .dpr-row-title { flex: 1 1 8rem; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+      .dpr-running-dot { display: inline-block; width: 6px; height: 6px; margin-inline-start: 6px; vertical-align: middle; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+      .dpr-row-actions { justify-content: flex-end; gap: 4px 12px; margin-inline-start: auto; }
+      .dpr-btn.dpr-icon-btn { box-sizing: border-box; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; }
+      .dpr-spinner { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--dsw-alias-border-l2); border-top-color: currentColor; border-radius: 50%; animation: dpr-spin .8s linear infinite; }
+      @keyframes dpr-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .dpr-spinner { animation: none; } }
+      .dpr-state, .dpr-message, .dpr-trace, .dpr-address, .dpr-meta { font-size: 12px; line-height: 18px; }
+      .dpr-state, .dpr-muted, .dpr-address dt, .dpr-meta dt { color: var(--dsw-alias-label-secondary); }
+      .dpr-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; }
+      .dpr-meta > div, .dpr-address { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; max-width: 100%; }
+      .dpr-address { margin: 2px 0 0; }
+      .dpr-address dd, .dpr-meta dd { min-width: 0; margin: 0; }
+      .dpr-row-feedback { margin: 4px 0 0; }
+      @container (max-width: 350px) { .dpr-row-title { flex-basis: 4rem; } .dpr-row-actions { gap: 4px 6px; } .dpr-meta { flex-direction: column; } }
+      .dpr-btn { font: inherit; font-size: 13px; color: inherit; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 5px 10px; white-space: nowrap; cursor: pointer; }
+      .dpr-btn:hover:enabled:not([aria-disabled="true"]) { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-overlay)); }
+      .dpr-btn:focus-visible, .dpr-trace:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
+      .dpr-btn:disabled, .dpr-btn[aria-disabled="true"] { opacity: .55; cursor: default; }
+      .dpr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .dpr-error { color: var(--dsw-alias-label-primary); }
+      .dpr-trace { max-height: 7rem; overflow: auto; margin: 4px 0 0; padding: 4px 8px; border-inline-start: 2px solid var(--dsw-alias-border-l2); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
+      .dpr-guide-entry { box-sizing: border-box; width: 100%; min-height: 56px; padding: 14px 20px; border: .5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: var(--dsl-guide-entry-radius, 20px); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
+      .dpr-guide-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+      .dpr-guide-main { display: flex; align-items: center; flex: 1 1 145px; gap: 14px; min-width: 0; }
+      .dpr-guide-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: var(--dsw-alias-state-business-primary); }
+      .dpr-guide-item { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; line-height: 1.4; }
+      .dpr-guide-title { display: flex; align-items: center; min-width: 0; font-size: 14px; }
+      .dpr-guide-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dpr-guide-title .dpr-running-dot { flex: none; }
+      .dpr-guide-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; line-height: 1.4; color: var(--dsw-alias-label-tertiary); }
+      .dpr-guide-meta .dpr-state, .dpr-guide-meta code { overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
+      .dpr-guide-meta code { margin: 0; padding: 0; }
+      .dpr-guide-meta .dpr-state { flex-shrink: 0; max-width: 100%; color: inherit; }
+      .dpr-guide-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; max-width: 100%; }
+      .dpr-guide-feedback { margin: 6px 0 0; margin-inline-start: 40px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+      .dpr-guide-page { padding: 16px; }
+    `;
+
+    function Icon({ size = 18 }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.65, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        h('path', { d: 'M9 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2' }),
+        h('path', { d: 'M13 12v9l8-4.5-8-4.5Z' }));
+    }
+
+    function PreviewIcon({ size = 26 }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+        h('rect', { x: 4.5, y: 6, width: 15, height: 12, rx: 2.25 }),
+        h('path', { d: 'M10.5 9.5 14.5 12l-4 2.5z' }));
+    }
+
+    async function query(signal, input, sessionId) {
+      const address = sessionId && !input ? `${endpoint}?session=${encodeURIComponent(sessionId)}` : endpoint;
+      const response = await fetch(address, {
+        signal, credentials: 'same-origin', method: input ? 'POST' : 'GET',
+        headers: input ? { 'content-type': 'application/json', 'x-dsh-project-runner': '1' } : undefined,
+        body: input ? JSON.stringify(input) : undefined,
+      });
+      const value = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(value?.error ?? 'unavailable');
+      if (!Array.isArray(value)) throw new Error('unavailable');
+      return value;
+    }
+
+    function Panel({ t }) {
+      const [projects, setProjects] = React.useState(null);
+      const [loadError, setLoadError] = React.useState('');
+      const [refreshing, setRefreshing] = React.useState(false);
+      const [pending, setPending] = React.useState({});
+      const [errors, setErrors] = React.useState({});
+      const controller = React.useRef();
+      const request = React.useRef();
+      const operations = React.useRef(new Set());
+
+      const refresh = React.useCallback(async (signal, manual = false) => {
+        if (!signal || signal.aborted || request.current || operations.current.size) return;
+        const fetchController = new AbortController();
+        request.current = fetchController;
+        setRefreshing(true);
+        try {
+          const value = await query(AbortSignal.any([signal, fetchController.signal, AbortSignal.timeout(12_000)]));
+          if (signal.aborted || fetchController.signal.aborted) return;
+          setProjects(value);
+          setLoadError('');
+          setErrors(previous => Object.fromEntries(Object.entries(previous).filter(([projectId, issue]) => {
+            const project = value.find(item => item.id === projectId);
+            return issue && project && !(manual && issue === 'commandChanged') && !(issue === 'alreadyRunning' && active.has(project.state));
+          })));
+        } catch (error) {
+          if (!signal.aborted && !fetchController.signal.aborted) {
+            setLoadError(error.message === 'unavailable' ? 'unavailable' : 'loadFailed');
+          }
+        } finally {
+          if (request.current === fetchController) {
+            request.current = undefined;
+            if (!signal.aborted) setRefreshing(false);
+          }
+        }
+      }, []);
+
+      React.useEffect(() => {
+        const lifetime = new AbortController();
+        controller.current = lifetime;
+        void refresh(lifetime.signal);
+        const update = () => void refresh(lifetime.signal);
+        changes.addEventListener('change', update, { signal: lifetime.signal });
+        const timer = window.setInterval(update, 5_000);
+        return () => {
+          window.clearInterval(timer);
+          request.current = undefined;
+          lifetime.abort();
+        };
+      }, [refresh]);
+
+      async function act(project, action) {
+        const signal = controller.current?.signal;
+        if (!signal || operations.current.has(project.id)) return;
+        operations.current.add(project.id);
+        request.current?.abort();
+        setErrors(previous => ({ ...previous, [project.id]: '' }));
+        setPending(previous => ({ ...previous, [project.id]: action === 'run' ? 'starting' : 'stopping' }));
+        try {
+          const value = await query(AbortSignal.any([signal, AbortSignal.timeout(25_000)]), {
+            id: project.id, action, command: project.command,
+          });
+          if (!signal.aborted) {
+            const updated = value.find(item => item.id === project.id);
+            changes.dispatchEvent(new Event('change'));
+            setProjects(previous => updated
+              ? previous?.map(item => item.id === project.id ? updated : item)
+              : previous?.filter(item => item.id !== project.id));
+          }
+        } catch (error) {
+          if (!signal.aborted) {
+            const key = Object.hasOwn(en, error.message) ? error.message : 'unexpected';
+            setErrors(previous => ({ ...previous, [project.id]: key }));
+          }
+        } finally {
+          operations.current.delete(project.id);
+          if (!signal.aborted) {
+            setPending(previous => ({ ...previous, [project.id]: '' }));
+            void refresh(signal);
+          }
+        }
+      }
+
+      return h('section', { className: 'dpr-panel', 'aria-labelledby': 'dpr-heading' },
+        h('div', { className: 'dpr-inner' },
+          h('header', { className: 'dpr-head' },
+            h('h1', { id: 'dpr-heading' }, t('title')),
+            h('button', { className: 'dpr-btn', type: 'button', 'aria-disabled': refreshing || operations.current.size > 0,
+              onClick: () => void refresh(controller.current?.signal, true) }, t('refresh'))),
+          loadError && h('p', { className: 'dpr-message dpr-error', role: 'alert' }, t(loadError)),
+          !projects && !loadError && h('p', { className: 'dpr-message dpr-muted', role: 'status' }, t('loading')),
+          projects?.length === 0 && h('p', { className: 'dpr-message dpr-muted' }, t('empty')),
+          Boolean(projects?.length) && h('ul', { className: 'dpr-list' }, projects.map(project => h(ProjectRow, {
+            key: project.id, project, pendingState: pending[project.id], actionError: errors[project.id], onAction: act, t,
+          })))),
+      );
+    }
+
+    function ProjectRow({ project, pendingState, actionError, onAction, t }) {
+      const state = pendingState || project.state;
+      const issue = actionError || project.issue;
+      const action = pendingState !== 'starting' && active.has(state) ? 'stop' : 'run';
+      const busy = Boolean(pendingState) || state === 'stopping';
+      const preparing = state === 'starting';
+      const hideState = preparing || state === 'running' || (state === 'idle' && !project.command && issue);
+      return h('li', { className: 'dpr-row' },
+        h('div', { className: 'dpr-row-head' },
+          h('strong', { className: 'dpr-row-title' }, project.title,
+            state === 'running' && h('span', { className: 'dpr-running-dot', title: t('running'), 'aria-hidden': true })),
+          h('div', { className: 'dpr-row-actions' },
+            h('span', { className: hideState ? 'dpr-sr' : 'dpr-state', role: 'status' },
+              h('span', { className: 'dpr-sr' }, `${project.title} `), t(state === 'starting' && project.stage ? project.stage : state)),
+            project.command && h('button', {
+              className: 'dpr-btn dpr-icon-btn', type: 'button', 'aria-disabled': busy || undefined,
+              'aria-label': `${t(action)} · ${project.title}`, title: t(action),
+              onClick: () => { if (!busy) void onAction(project, action); },
+            }, preparing ? h('span', { className: 'dpr-spinner', 'aria-hidden': true }) : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
+              action === 'run'
+                ? h('path', { d: 'M5 3.6a.6.6 0 0 1 .91-.51l6.2 4.4a.62.62 0 0 1 0 1.02l-6.2 4.4a.6.6 0 0 1-.91-.51Z' })
+                : h('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.25 }))))),
+        h('dl', { className: 'dpr-meta' },
+          h('div', null, h('dt', null, t('directory')), h('dd', null, project.cwd)),
+          project.command && h('div', null,
+            h('dt', null, t('runCommand')), h('dd', null, h('code', null, project.command)))),
+        state === 'running' && project.previewUrl && h('dl', { className: 'dpr-address' },
+          h('dt', null, t('runAddress')),
+          h('dd', { role: 'status', 'aria-label': `${project.title} · ${t('runAddress')}` },
+            h('code', null, project.previewUrl))),
+        issue && h('p', {
+          className: `dpr-row-feedback dpr-message${issue === 'noCommand' ? ' dpr-muted' : ''}`,
+          role: issue === 'noCommand' ? undefined : 'alert',
+        }, t(issue)),
+        project.detail && h('pre', {
+          className: 'dpr-trace', tabIndex: 0, role: 'region', 'aria-label': `${project.title} · ${t('log')}`,
+        }, project.detail),
+      );
+    }
+
+    function SessionProjectCard({ t, sessionId, useTabInfo, registry }) {
+      const { tab } = useTabInfo();
+      const [project, setProject] = React.useState(undefined);
+      const [issue, setIssue] = React.useState('');
+      const [busy, setBusy] = React.useState('');
+      const wanted = requestedPreviews.get(tab.signal);
+      const mounted = React.useRef(false);
+      React.useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; };
+      }, []);
+      const operation = React.useRef(false);
+      const loading = React.useRef(false);
+      const revision = React.useRef(0);
+
+      const readProject = React.useCallback(async signal => {
+        if (signal.aborted || loading.current || operation.current) return;
+        loading.current = true;
+        const requestedRevision = revision.current;
+        try {
+          const [current] = await query(AbortSignal.any([signal, AbortSignal.timeout(8_000)]), undefined, sessionId);
+          if (!signal.aborted && revision.current === requestedRevision) {
+            setProject(current ?? null);
+            setIssue(previous => {
+              if (previous === 'unavailable' || previous === 'commandChanged' || previous === 'projectRemoved') return '';
+              if (previous === 'alreadyRunning' && active.has(current?.state)) return '';
+              return previous;
+            });
+          }
+        } catch {
+          if (!signal.aborted && revision.current === requestedRevision) setIssue('unavailable');
+        } finally {
+          loading.current = false;
+        }
+      }, [sessionId]);
+
+      React.useEffect(() => {
+        if (!tab.visible) return;
+        const lifetime = new AbortController();
+        const signal = AbortSignal.any([tab.signal, lifetime.signal]);
+        const refresh = () => void readProject(signal);
+        refresh();
+        changes.addEventListener('change', refresh, { signal });
+        const timer = window.setInterval(refresh, 1_000);
+        return () => {
+          lifetime.abort();
+          window.clearInterval(timer);
+        };
+      }, [tab.visible, tab.signal, readProject]);
+
+      function openPreview(url) {
+        try {
+          const target = new URL(url);
+          if (!registry.get('browser') || target.origin === window.location.origin) throw new Error('browser unavailable');
+          tab.actions.openTab('browser', { params: { url } });
+        } catch {
+          setIssue('previewFailed');
+        }
+      }
+
+      React.useEffect(() => {
+        const requestedRun = requestedPreviews.get(tab.signal);
+        if (!requestedRun || project === undefined) return;
+        if (project?.runId !== requestedRun || !active.has(project.state) || project.previewUnavailable) {
+          requestedPreviews.delete(tab.signal);
+        } else if (tab.visible && project.previewUrl) {
+          requestedPreviews.delete(tab.signal);
+          openPreview(project.previewUrl);
+        }
+      });
+
+      async function operate(action) {
+        if (!project || operation.current) return;
+        const signal = tab.signal;
+        operation.current = true;
+        revision.current += 1;
+        setBusy(action);
+        setIssue('');
+        requestedPreviews.delete(signal);
+        try {
+          const [updated] = await query(AbortSignal.any([signal, AbortSignal.timeout(25_000)]), {
+            id: project.id, sessionId, action, command: project.command,
+          });
+          if (!signal.aborted) {
+            if (action === 'run' && active.has(updated?.state) && updated.runId) {
+              requestedPreviews.set(signal, updated.runId);
+            }
+            if (mounted.current) setProject(updated ?? null);
+          }
+        } catch (error) {
+          if (!signal.aborted && mounted.current) setIssue(Object.hasOwn(en, error.message) ? error.message : 'unexpected');
+        } finally {
+          operation.current = false;
+          if (!signal.aborted && mounted.current) setBusy('');
+          changes.dispatchEvent(new Event('change'));
+        }
+      }
+
+      const state = busy === 'run' ? 'starting' : busy === 'stop' ? 'stopping' : project?.state;
+      const action = active.has(state) ? 'stop' : 'run';
+      const displayState = (state === 'starting' && project?.stage) || state;
+      const waiting = Boolean(wanted && project?.runId === wanted && state === 'running' && !project.previewUrl && !project.previewUnavailable);
+      const message = issue || project?.issue || (waiting ? 'waitingPreview' : project?.previewUnavailable ? 'noPreview' : '');
+      return h('div', { className: 'dpr-guide-entry' },
+        h('div', { className: 'dpr-guide-row' },
+          h('div', { className: 'dpr-guide-main' },
+            h('span', { className: 'dpr-guide-icon' }, h(PreviewIcon)),
+            h('div', { className: 'dpr-guide-item' },
+              h('span', { className: 'dpr-guide-title' },
+                h('span', { className: 'dpr-guide-name', title: project?.title }, project?.title ?? t('guideTitle')),
+                state === 'running' && h('span', { className: 'dpr-running-dot', title: t('running'), 'aria-hidden': true })),
+              h('span', { className: 'dpr-guide-meta' },
+                h('span', { className: state === 'running' ? 'dpr-sr' : 'dpr-state', role: 'status' },
+                  displayState ? t(displayState) : t(issue || (project === null ? 'noSessionProject' : 'loading'))),
+                project?.command && h('code', { title: project.command }, project.command)))),
+          project?.command && h('div', { className: 'dpr-guide-actions' },
+            state === 'running' && project.previewUrl && h('button', {
+              className: 'dpr-btn', type: 'button', onClick: () => openPreview(project.previewUrl),
+            }, t('preview')),
+            h('button', {
+              className: 'dpr-btn', type: 'button', 'aria-disabled': Boolean(busy) || state === 'stopping',
+              'aria-label': `${t(action)} · ${project.title}`,
+              onClick: () => { if (!busy && state !== 'stopping') void operate(action); },
+            }, t(action)))),
+        project && message && h('p', { className: 'dpr-guide-feedback', role: waiting ? 'status' : 'alert' }, t(message)),
+        project?.detail && h('pre', {
+          className: 'dpr-trace', tabIndex: 0, role: 'region', 'aria-label': `${project.title} · ${t('log')}`,
+        }, project.detail),
+      );
+    }
+
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(id, { zh, en }), 'project-runner: locale');
+        ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: id, locale: id }, Panel));
+        const t = ctx.locale.bind(id);
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist', id, order: 7, locale: id, label: () => t('title'),
+        }, Icon));
+        ctx.inject(['sidebarRightTabs'], (right) => {
+          const registry = right.sidebarRightTabs;
+          right.effect(() => registry.register({
+            id: providerId, kind: id, title: () => t('guideTitle'),
+            guide: [{ id: 'current', order: 35, title: () => t('guideTitle'), icon: Icon }],
+          }), 'project-runner: right sidebar tab');
+          const card = props => h(SessionProjectCard, { ...props, key: props.sessionId, registry });
+          const guide = 'sidebar.right.tab.guide.entry';
+          const pane = 'sidebar.right.pane.tab';
+          right.slots.inject(guide, () => right.slots.register({ name: guide, key: providerId, locale: id }, card));
+          right.slots.inject(pane, () => right.slots.register({ name: pane, key: providerId, locale: id }, props =>
+            h('div', { className: 'dpr-guide-page' }, card(props))));
+        });
+        ctx.effect(() => {
+          const style = document.createElement('style');
+          style.textContent = css;
+          document.head.append(style);
+          return () => style.remove();
+        }, 'project-runner: styles');
+      },
+    };
+  },
+});

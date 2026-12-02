@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Project runner",
+    "description": "Manage workspace commands in the left sidebar. The right sidebar guide shows the current project's status and offers Run and Stop. When an advertised local preview address is ready, it opens in the sidebar browser."
+  }
+}

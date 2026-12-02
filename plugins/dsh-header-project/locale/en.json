@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Project name in header",
+    "description": "Shows the current project's icon and name in the conversation title bar instead of the session title.",
+    "detail": "docs/DETAIL.md"
+  }
+}

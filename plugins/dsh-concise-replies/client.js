@@ -6,6 +6,41 @@ window.__ModuleLoader__.load({
     const { Button, IconClockOutlineRegular, StateDot } = require('@deepseek-ai/dsh-client-ui-primitives');
     const { createPortal } = require('react-dom');
     const NS = 'concise-reply-outcomes';
+    const TODO_WRITE = 'concise-replies-todo-write';
+    const STEP_TODO = 'concise-replies-step-todo';
+    // Status markers are drawn as inline SVG (no text glyphs), so they render
+    // crisply and inherit `currentColor` from the marker's status color.
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function todoStatusIcon(status) {
+      const common = {
+        width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none',
+        xmlns: SVG_NS, 'aria-hidden': 'true', focusable: 'false',
+        style: { display: 'block' },
+      };
+      if (status === 'completed') {
+        return h('svg', common,
+          h('path', {
+            d: 'M3.5 8.5 L6.5 11.5 L12.5 4.5',
+            stroke: 'currentColor', 'stroke-width': 1.7,
+            'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+          }));
+      }
+      if (status === 'in_progress') {
+        // Half-filled ring: the shell circle plus a filled 180° wedge arc.
+        return h('svg', common,
+          h('circle', {
+            cx: 8, cy: 8, r: 6, stroke: 'currentColor', 'stroke-width': 1.5, 'fill': 'none',
+          }),
+          h('path', {
+            d: 'M8 2 A6 6 0 0 1 8 14 Z', fill: 'currentColor',
+          }));
+      }
+      // pending: an empty ring.
+      return h('svg', common,
+        h('circle', {
+          cx: 8, cy: 8, r: 6, stroke: 'currentColor', 'stroke-width': 1.5, 'fill': 'none',
+        }));
+    }
     const dismissedNextTasks = new Set();
     const EMPTY_SOURCE = { subscribe: () => () => {}, getSnapshot: () => undefined };
     const ACTIVITY_STAGE = {
@@ -44,8 +79,62 @@ window.__ModuleLoader__.load({
   box-sizing: border-box;
 }
 [data-dsh-execution-stage] > [aria-hidden] { align-self: center; }
+[data-dsh-execution-live] { min-inline-size: 0; max-inline-size: 100%; }
+[data-dsh-execution-update] {
+  margin: 0;
+  margin-inline-start: calc(14px + var(--dsw-spacing-sm, 8px));
+  max-inline-size: 76ch;
+  color: var(--dsw-alias-label-primary);
+  white-space: pre-line;
+}
 [data-dsh-execution-time] { font-variant-numeric: tabular-nums; }
 [data-dsh-native-task-titles] [data-dsh-execution-time] { display: none; }
+[data-dsh-turn-todos] {
+  flex-basis: 100%;
+  min-inline-size: 0;
+  max-inline-size: 76ch;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+[data-dsh-todo-count] { margin-block-end: 4px; }
+[data-dsh-turn-todos] > ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+[data-dsh-turn-todos] li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: var(--dsw-spacing-sm, 8px);
+}
+[data-dsh-turn-todos] li[data-current] > [data-dsh-todo-title] {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+[data-dsh-todo-detail] {
+  grid-column: 2;
+  margin: 2px 0 6px;
+}
+[data-dsh-todo-detail] [data-dsh-execution-stage] {
+  min-block-size: auto;
+  padding: 0;
+}
+[data-dsh-todo-detail] [data-dsh-execution-update] { margin: 4px 0 0; }
+[data-dsh-todo-marker] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 1.6em;
+  line-height: 1.6;
+}
+[data-dsh-todo-marker] > svg { inline-size: 14px; block-size: 14px; }
+[data-dsh-todo-marker="completed"] { color: var(--dsw-alias-state-success-primary); }
+[data-dsh-todo-marker="in_progress"] { color: var(--dsw-alias-brand-primary); }
+[data-dsh-todo-marker="pending"] { color: var(--dsw-alias-state-idle-primary); }
 
 [data-dsh-next-task-visible] [data-composer-placeholder] { visibility: hidden; }
 /* Let the suggestion and editor share a row so wrapping expands the input only as needed. */
@@ -202,11 +291,40 @@ window.__ModuleLoader__.load({
       return useSyncExternalStore(source.subscribe, source.getSnapshot);
     }
 
-    function ExecutionStage({ turn, useChat, useConversation, pending, hasQuestion, t }) {
+    function latestPublicProgress(steps, currentStep, firstStep) {
+      for (let index = steps.length - 1; index >= 0; index--) {
+        const { status, step, blocks } = steps[index];
+        if (step < firstStep) break;
+        if (status !== 'settled') continue;
+        // A tool call or a later step confirms this text is an interim reply.
+        if (!(step < currentStep) && !blocks.some(block => block.kind === 'tool-call')) continue;
+        const text = blocks.filter(block => block.kind === 'text')
+          .map(block => block.text.trim()).filter(Boolean).join('\n\n');
+        if (text) return text;
+      }
+      return undefined;
+    }
+
+    function firstActiveStep(steps, content) {
+      let first;
+      for (let index = steps.length - 1; index >= 0; index--) {
+        const step = steps[index];
+        if (step.data.get(STEP_TODO) !== content) break;
+        first = step.step;
+      }
+      return first;
+    }
+
+    function ExecutionStage({ turn, timelineSteps, todos, useChat, useConversation, pending, hasQuestion, t }) {
       const group = useConversation(snapshot => latestGroupSource(snapshot, turn));
       const summary = useSyncExternalStore(group.subscribe, group.getSnapshot)?.data.summary;
       const retry = useTurnNodes(useChat, turn, 'model-retry').at(-1)?.current.retryState === 'scheduled';
-      const assistant = useTurnNodes(useChat, turn, 'assistant-step').at(-1);
+      const steps = useTurnNodes(useChat, turn, 'assistant-step');
+      const assistant = steps.at(-1);
+      const active = todos?.find(item => item.status === 'in_progress')?.content;
+      const currentStep = timelineSteps.at(-1)?.step;
+      const firstStep = active ? firstActiveStep(timelineSteps, active) ?? Infinity : 0;
+      const update = !todos || active ? latestPublicProgress(steps, currentStep, firstStep) : undefined;
       const writing = assistant?.status === 'running' && assistant.blocks.some(block =>
         (block.kind === 'text' && block.text.trim() !== '') || block.kind === 'image');
       const phase = PENDING_STAGE[pending] ?? (hasQuestion ? 'question' : undefined)
@@ -223,9 +341,14 @@ window.__ModuleLoader__.load({
       }, [phase, immediate, displayed]);
       const visiblePhase = immediate ? phase : displayed;
       const waiting = visiblePhase === 'approval' || visiblePhase === 'question' || visiblePhase === 'review';
-      return h('span', { role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-stage': visiblePhase },
-        h(StateDot, { state: waiting ? 'warning' : 'ongoing', size: 14 }),
-        h('span', null, t('stage.' + visiblePhase)));
+      const detail = h('div', { role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-live': '' },
+        h('span', { 'data-dsh-execution-stage': visiblePhase },
+          h(StateDot, { state: waiting ? 'warning' : 'ongoing', size: 14 }),
+          h('span', null, t('stage.' + visiblePhase))),
+        update && h('p', { 'data-dsh-execution-update': '' }, update));
+      return h(React.Fragment, null,
+        todos && h(TodoChecklist, { todos, active, detail, t }),
+        !active && detail);
     }
 
     function containsCall(root, callId) {
@@ -239,7 +362,10 @@ window.__ModuleLoader__.load({
 
     function answerKey(snapshot, turn, answerStep) {
       if (answerStep == null) return undefined;
-      return snapshot.locations.getStep(turn, answerStep).find(key => snapshot.nodes.get(key)?.kind === 'assistant-step');
+      return snapshot.locations.getStep(turn, answerStep).find(key => {
+        const node = snapshot.nodes.get(key);
+        return node?.kind === 'assistant-step' && !node.data.blocks.some(block => block.kind === 'tool-call');
+      });
     }
 
     function ExecutionRecord({ callId, inspectCall, start, end, t }) {
@@ -261,6 +387,45 @@ window.__ModuleLoader__.load({
           t('elapsed', { duration })));
     }
 
+    const todoWriteDefinition = {
+      kind: TODO_WRITE,
+      match: { 'todo/write': event => ({ id: String(event.seq), role: 'start' }) },
+      start: (_context, { event }) => event.data.todos,
+      update: context => context.state,
+      publication: () => 'none',
+    };
+
+    function todosAtBoundary(reader, turn) {
+      const write = reader.previous(TODO_WRITE);
+      return write?.matches[0]?.location?.turn?.turn === turn ? write.state : null;
+    }
+
+    const stepTodoDefinition = {
+      kind: STEP_TODO,
+      match: { 'step/start': event => ({ id: `${event.data.turn}:${event.data.step}`, role: 'start' }) },
+      start: (_context, { event }, reader) => todosAtBoundary(reader, event.data.turn)
+        ?.find(item => item.status === 'in_progress')?.content ?? null,
+      update: context => context.state,
+      buildLocationData: ({ start, state }, scope) => scope === 'step' && start && typeof state === 'string'
+        ? { kind: 'step', turn: start.event.data.turn, step: start.event.data.step, key: STEP_TODO, value: state }
+        : null,
+    };
+
+    function TodoChecklist({ todos, active, detail, t }) {
+      if (!todos?.length) return null;
+      const done = todos.filter(item => item.status === 'completed').length;
+      return h('section', { 'data-dsh-turn-todos': '', 'aria-label': t('todo.title') },
+        h('div', { 'data-dsh-todo-count': '' }, t('todo.progress', { done, total: todos.length })),
+        h('ul', { role: 'list' }, todos.map(({ content, status }) => {
+          const current = content === active;
+          return h('li', { key: content, 'data-current': current ? '' : undefined, 'aria-current': current ? 'step' : undefined },
+            h('span', { role: 'img', 'aria-label': t('todo.' + status), 'data-dsh-todo-marker': status },
+              todoStatusIcon(status)),
+            h('span', { 'data-dsh-todo-title': '' }, content),
+            current && h('div', { 'data-dsh-todo-detail': '' }, detail));
+        })));
+    }
+
     function ExecutionSummary({
       node, useChat, useConversation, useSessionStatus, useProjection, sessionId, inspectCall, reopenQuestion, t,
     }) {
@@ -268,6 +433,7 @@ window.__ModuleLoader__.load({
       const turn = useChat(snapshot => snapshot.timeline.turns.get(turnNumber));
       const latest = useChat(snapshot => snapshot.timeline.turnOrder.at(-1) === turnNumber);
       const live = latest && turn?.status === 'open';
+      const todos = useProjection('todos', items => live && items?.length ? items : undefined);
       const closingStep = turn?.status === 'closed' && turn.end?.data.reason.kind !== 'completed'
         ? turn.steps.at(-1)?.step : undefined;
       const reply = useChat(snapshot => answerKey(snapshot, turnNumber, node.data.answerStep ?? closingStep));
@@ -303,13 +469,15 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
 
       return h('div', {
         'data-dsh-execution-seat': id,
-        'data-quiet': !showingStage && !canReopen && recordedCall === undefined ? '' : undefined,
+        'data-quiet': !showingStage && !todos && !canReopen && recordedCall === undefined ? '' : undefined,
       },
       h('style', null, styles),
       showingStage && h(ExecutionStage, {
-        turn: turnNumber, useChat, useConversation, pending: blockingPending, hasQuestion: question?.state === 'open', t,
+        turn: turnNumber, timelineSteps: turn.steps, todos, useChat, useConversation,
+        pending: blockingPending, hasQuestion: question?.state === 'open', t,
       }),
       canReopen && h(Button, { size: 'sm', variant: 'ghost', onClick: () => reopenQuestion(question.callId) }, t('openQuestion')),
+      !showingStage && todos && h(TodoChecklist, { todos, t }),
       recordedCall !== undefined && h(ExecutionRecord, {
         callId: recordedCall, inspectCall, start: turn.start?.time, end: turn.end?.time, t,
       }));
@@ -334,8 +502,11 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'uiConversation'],
       apply(ctx) {
+        ctx.uiConversation.events.register(todoWriteDefinition);
+        ctx.uiConversation.events.register(stepTodoDefinition);
+
         ctx.effect(() => {
           const disposers = [];
           try {
@@ -363,6 +534,11 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
               inspectTurn: '查看本轮轨迹',
               elapsed: '用时 {duration}',
               'nextTask.description': 'AI 建议的下一步任务',
+              'todo.title': '任务列表',
+              'todo.progress': '已完成 {done}/{total}',
+              'todo.completed': '已完成',
+              'todo.in_progress': '进行中',
+              'todo.pending': '待处理',
             }));
             disposers.push(ctx.locale.register(NS, 'en', {
               stopped: 'The task was stopped before the result was confirmed. Earlier changes may already be in effect.',
@@ -388,6 +564,11 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
               inspectTurn: 'View turn activity',
               elapsed: 'Ran for {duration}',
               'nextTask.description': 'AI-suggested next task',
+              'todo.title': 'Task list',
+              'todo.progress': '{done}/{total} completed',
+              'todo.completed': 'Completed',
+              'todo.in_progress': 'In progress',
+              'todo.pending': 'Pending',
             }));
           } catch (error) {
             for (const dispose of disposers.reverse()) dispose();
@@ -421,6 +602,10 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
           order: -100,
           locale: NS,
         }, UnfinishedResult));
+
+        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock', id: 'todo', order: 0, priority: -1,
+        }, () => null));
       },
     };
   },

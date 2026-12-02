@@ -1,0 +1,3 @@
+- insert:
+    - id: header-project
+      name: '@local/dsh-header-project'

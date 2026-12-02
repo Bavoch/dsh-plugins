@@ -14,7 +14,6 @@
 | [排队消息默认展开](plugins/dsh-queue-expanded/) | 完整列出待发送的消息，方便逐条查看、编辑或移除。 |
 | [预览元素引用](plugins/dsh-preview-element-context/) | 点选右侧浏览器预览中的网页元素，将它作为引用加入当前对话的输入框。 |
 | [底部状态栏 · 剩余额度](plugins/dsh-quota-bar/) | 在窗口底部显示已登录模型账号的剩余额度，方便在对话中随时查看。 |
-| [插件发布管理](plugins/dsh-plugin-publisher/) | 在侧栏的「我的插件」中管理自己开发的插件，查看安装状态、发布 GitHub 版本，并查看各版本的下载量。 |
 
 ## 安装
 

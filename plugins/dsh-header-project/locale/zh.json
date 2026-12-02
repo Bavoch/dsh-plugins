@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "标题栏显示项目",
+    "description": "在会话标题栏显示当前项目的图标与项目名称，而不是会话标题。",
+    "detail": "docs/DETAIL.md"
+  }
+}

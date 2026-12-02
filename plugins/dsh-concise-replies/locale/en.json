@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Clear final results",
-    "description": "See one live execution status per turn, then the final reply. Press Tab to accept a next-step suggestion in the empty composer."
+    "description": "See the current stage and the latest progress update during a turn, followed by key results and verification details. Press Tab to accept a next-step suggestion in the empty composer."
   }
 }

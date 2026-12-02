@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Prompt snippets",
+    "description": "Type /snippets in the composer and select the management entry to create, edit, or delete snippets. Type / and select a saved snippet to insert its text into your draft. Snippets are stored in this browser’s site data."
+  }
+}

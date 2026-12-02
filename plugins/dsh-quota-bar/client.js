@@ -1,7 +1,6 @@
 /**
- * Client half: a full-width status bar at the bottom of the window showing the
- * account's remaining balance, modeled on PandaGO's `StatusBar` + `AiQuotaBar`:
- * a compact reading (ring + amount) that expands into detail on hover.
+ * Client half: a compact quota reading (ring + amount) below the composer,
+ * including the blank New Session screen. Hovering a reading shows its detail.
  *
  * Why this data source: PandaGO queries its own `/api/ai-quota`, which DSH does
  * not have. DSH exposes the same shape through the account controller —
@@ -10,8 +9,7 @@
  * the account is signed out the call answers `null`, and the bar renders
  * nothing and reserves no height.
  *
- * The seat is `shell.bottom`: a full-width row below all three columns, mounted
- * across navigation, whose own height is whatever the occupant renders.
+ * Both composer variants use the composer's own status-row container.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-quota-bar',
@@ -23,8 +21,9 @@ window.__ModuleLoader__.load({
 
     const NS = 'quota-bar';
 
-    /** How long one snapshot is reused before asking the Host again. */
+    /** How often the visible status row asks the Host for updated quotas. */
     const REFRESH_MS = 45_000;
+    let lastQuotaRows = [];
 
     /** The Host route that projects magpie's live quota snapshot. */
     const ROUTE = '/api/model-quotas';
@@ -91,6 +90,20 @@ window.__ModuleLoader__.load({
       return [settings, update];
     }
 
+    const orderRows = (rows, order) => {
+      const positions = new Map(order.map((id, index) => [id, index]));
+      return [...rows].sort((left, right) =>
+        (positions.get(left.id) ?? order.length) - (positions.get(right.id) ?? order.length),
+      );
+    };
+
+    const resetDisplay = (settings, id) => {
+      if (id === undefined) return { ...settings, entries: {} };
+      const entries = { ...settings.entries };
+      delete entries[id];
+      return { ...settings, entries };
+    };
+
     /**
      * Apply the stored preferences to a freshly projected row list.
      *
@@ -102,17 +115,11 @@ window.__ModuleLoader__.load({
      * @returns the rows to render, in display order.
      */
     const applySettings = (rows, settings) => {
-      const ranked = rows.map((row, index) => {
-        const place = settings.order.indexOf(row.id);
-        return { row, key: place === -1 ? rows.length + index : place };
-      });
-      ranked.sort((a, b) => a.key - b.key);
-
-      return ranked
-        .map(({ row }) => {
+      return orderRows(rows, settings.order)
+        .map((row) => {
           const entry = settings.entries[row.id];
           if (entry?.hidden === true) return undefined;
-          return entry?.name === undefined ? row : { ...row, name: entry.name };
+          return { ...row, name: entry?.name ?? row.defaultName };
         })
         .filter((row) => row !== undefined);
     };
@@ -126,7 +133,7 @@ window.__ModuleLoader__.load({
      * pricing or token history.
      */
     function useQuotas(ctx) {
-      const [rows, setRows] = React.useState([]);
+      const [rows, setRows] = React.useState(() => lastQuotaRows);
 
       React.useEffect(() => {
         let living = true;
@@ -143,6 +150,7 @@ window.__ModuleLoader__.load({
             const payload = await response.json();
             if (!living) return;
             const next = Array.isArray(payload?.rows) ? payload.rows : [];
+            lastQuotaRows = next;
             setRows((previous) => (sameRows(previous, next) ? previous : next));
           } catch {
             // A failed read keeps the last known rows rather than blanking the line.
@@ -170,78 +178,24 @@ window.__ModuleLoader__.load({
      * @param right - freshly read rows.
      * @returns true when nothing visible changed.
      */
-    const sameRows = (left, right) => {
-      if (left.length !== right.length) return false;
-      return left.every((row, index) => {
-        const other = right[index];
-        return row.id === other.id
-          && row.name === other.name
-          && row.remaining === other.remaining
-          && row.window === other.window
-          && row.balance === other.balance
-          && row.plan === other.plan
-          && sameWindows(row.windows, other.windows);
-      });
-    };
+    const sameRows = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
-    /**
-     * Whether two rows' multi-window readings describe the same state.
-     *
-     * Antigravity rows carry both a five-hour and a seven-day window; a poll
-     * that changed either one must re-render, or the bar could show a stale
-     * share on the window the reader is watching.
-     * @param left - previous windows (or undefined).
-     * @param right - freshly read windows (or undefined).
-     * @returns true when both lists are equivalent.
-     */
-    const sameWindows = (left, right) => {
-      const a = Array.isArray(left) ? left : [];
-      const b = Array.isArray(right) ? right : [];
-      if (a.length !== b.length) return false;
-      return a.every((win, index) => {
-        const other = b[index];
-        return win.key === other.key
-          && win.remaining === other.remaining
-          && win.resetAt === other.resetAt;
-      });
-    };
-
-    /**
-     * Number each provider's accounts so they can be told apart.
-     *
-     * A provider's own name is the label the reader recognises; the account behind
-     * it is an implementation detail that does not belong in a one-line status
-     * strip. Accounts of the same provider are therefore numbered in display
-     * order — "#1", "#2" — and a provider with a single account keeps its bare
-     * name.
-     * @param rows - rows in display order.
-     * @returns the suffix for each row id ("#1", "#2", …), or undefined when its
-     *   provider has only one account.
-     */
-    const accountIndexes = (rows) => {
+    /** Use the account name to distinguish multiple rows of the same service. */
+    const withDefaultNames = (rows) => {
+      const serviceKey = (row) => `${row.provider}\u0000${row.name}`;
       const counts = new Map();
-      for (const row of rows) counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
-      const seen = new Map();
-      const indexes = new Map();
       for (const row of rows) {
-        if (counts.get(row.name) < 2) continue;
-        const next = (seen.get(row.name) ?? 0) + 1;
-        seen.set(row.name, next);
-        indexes.set(row.id, `#${next}`);
+        const key = serviceKey(row);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
       }
-      return indexes;
+      return rows.map((row) => ({
+        ...row,
+        defaultName: counts.get(serviceKey(row)) > 1 && row.account?.trim()
+          ? `${row.name} · ${row.account.trim()}`
+          : row.name,
+      }));
     };
 
-    /**
-     * One account's reading.
-     *
-     * Minimal by design: a dot, the provider name, and the remaining share. The
-     * plan, the account, the window name and the reset time live in the hover
-     * detail, so the resting line stays a short phrase per account.
-     * @param props - the row, whether its label needs disambiguating, and the locale seat.
-     * @returns the reading.
-     */
-    /** Ring geometry: 12px box, 2px stroke, matching the stat line's scale. */
     const RING_SIZE = 12;
     const RING_STROKE = 2;
     const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
@@ -251,24 +205,13 @@ window.__ModuleLoader__.load({
      * The state marker, drawn as remaining share.
      *
      * The row already states the amount, so the ring carries the same fact at a
-     * glance: an arc proportional to what is left, over a faint track for the
-     * part already spent. It switches to the warning tone once nothing remains,
-     * which is the only case worth an alarm colour.
-     * @param props - percent remaining (0..100, or undefined when unknown).
+     * glance: an arc proportional to what is left, in amber below 15%, with a
+     * warning dot at 0%. Only readings with a percentage display the ring.
+     * @param props - percent remaining (0..100).
      * @returns the ring.
      */
-    function Ring({ percent, exhausted }) {
-      const known = typeof percent === 'number' && Number.isFinite(percent);
-      // A fully spent allowance still needs a visible mark, or the warning
-      // colour would be invisible on a zero-length arc.
-      const filled = exhausted === true
-        ? 0.12
-        : known
-          ? Math.max(0, Math.min(100, percent)) / 100
-          : 1;
-      const tone = exhausted === true
-        ? 'var(--dsw-alias-state-warn-primary)'
-        : 'var(--dsw-alias-state-idle-primary)';
+    function Ring({ percent }) {
+      const filled = Math.max(0, Math.min(100, percent)) / 100;
       const centre = RING_SIZE / 2;
 
       return h('svg', {
@@ -285,59 +228,32 @@ window.__ModuleLoader__.load({
           r: RING_RADIUS,
           fill: 'none',
           stroke: 'currentColor',
-          strokeOpacity: 0.25,
+          opacity: 0.25,
           strokeWidth: RING_STROKE,
         }),
-        h('circle', {
+        filled > 0 && h('circle', {
           key: 'value',
           cx: centre,
           cy: centre,
           r: RING_RADIUS,
           fill: 'none',
-          stroke: tone,
+          stroke: percent < 15
+            ? 'var(--dsw-alias-state-warn-primary)'
+            : 'var(--dsw-alias-label-secondary)',
           strokeWidth: RING_STROKE,
           strokeLinecap: 'round',
           strokeDasharray: `${RING_LENGTH * filled} ${RING_LENGTH}`,
           transform: `rotate(-90 ${centre} ${centre})`,
         }),
+        filled === 0 && h('circle', {
+          key: 'empty',
+          cx: centre,
+          cy: centre,
+          r: 2,
+          fill: 'var(--dsw-alias-state-warn-primary)',
+        }),
       ]);
     }
-
-    /**
-     * A reset time the reader can act on.
-     *
-     * Quota windows reset within days, so a date is mostly noise: "今日 18:30"
-     * says what "2026-11-04 18:30" makes the reader work out. Within the next two
-     * calendar days the day is named (today, tomorrow); anything further keeps a
-     * plain date, because "3 days later" stops being easier to read than a date.
-     * The comparison is on calendar days in the reader's own zone, not on elapsed
-     * hours: a reset at 00:10 tomorrow is tomorrow even though it is minutes away.
-     * @param when - the reset instant.
-     * @param t - the locale seat.
-     * @returns the label, or undefined when the instant is not a valid date.
-     */
-    const resetLabel = (when, t) => {
-      const date = new Date(when);
-      if (Number.isNaN(date.getTime())) return undefined;
-
-      const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-
-      // Whole calendar days between the two local midnights.
-      const startOfDay = (value) => new Date(value.getFullYear(), value.getMonth(), value.getDate());
-      const days = Math.round((startOfDay(date) - startOfDay(new Date())) / 86_400_000);
-
-      if (days === 0) return `${t('label.today')} ${time}`;
-      if (days === 1) return `${t('label.tomorrow')} ${time}`;
-      if (days === -1) return `${t('label.yesterday')} ${time}`;
-      if (days > 1 && days <= 6) return `${t('label.inDays', { n: String(days) })} ${time}`;
-
-      const now = new Date();
-      const sameYear = date.getFullYear() === now.getFullYear();
-      const datePart = date.toLocaleDateString(undefined, sameYear
-        ? { month: 'short', day: 'numeric' }
-        : { year: 'numeric', month: 'short', day: 'numeric' });
-      return `${datePart} ${time}`;
-    };
 
     /**
      * The short label for one quota window.
@@ -356,19 +272,164 @@ window.__ModuleLoader__.load({
       return String(key ?? '');
     };
 
+    const isWorkBuddy = (row) => row.provider === 'workbuddy' || row.provider === 'workbuddy-ai';
+
+    const resetTime = (value, now, t) => {
+      if (!value) return undefined;
+      const delta = new Date(value).getTime() - now;
+      if (!Number.isFinite(delta)) return undefined;
+
+      const seconds = Math.floor(Math.abs(delta) / 1000);
+      const minutes = Math.floor(seconds / 60);
+      const hours = Math.floor(minutes / 60);
+      let duration;
+      if (hours >= 24) {
+        duration = t('time.daysHours', { days: Math.floor(hours / 24), hours: hours % 24 });
+      } else if (hours > 0) {
+        duration = t('time.hoursMinutes', { hours, minutes: minutes % 60 });
+      } else if (minutes > 0) {
+        duration = t('time.minutes', { n: minutes });
+      } else {
+        duration = t('label.seconds', { n: seconds });
+      }
+      return t(delta < 0 ? 'time.ago' : 'time.in', { duration });
+    };
+
+    function quotaDetails(row, t) {
+      const now = Date.now();
+      const groups = [];
+      const addGroup = (title, entries) => {
+        const fields = entries.filter(([, value]) => value != null && value !== '');
+        if (title || fields.length > 0) groups.push({ title, fields });
+      };
+      if (isWorkBuddy(row)) {
+        addGroup(undefined, [['accountName', row.account || row.name], ['total', row.amount]]);
+        return groups;
+      }
+
+      const flag = (value) => typeof value === 'boolean' ? t(`label.${value ? 'yes' : 'no'}`) : undefined;
+      const percent = (value) => Number.isFinite(value) ? `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%` : undefined;
+      const date = (value) => {
+        if (!value) return undefined;
+        const time = new Date(value);
+        return Number.isNaN(time.getTime()) ? undefined : time.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+      };
+      const addWindow = (title, win, extraFields = []) => addGroup(title, [
+        ...extraFields,
+        ['feature', win.description],
+        ['duration', win.durationSeconds === undefined ? undefined : t('label.seconds', { n: String(win.durationSeconds) })],
+        ['used', percent(win.used)],
+        ['remaining', percent(win.remaining)],
+        ['nextReset', resetTime(win.resetAt, now, t)],
+      ]);
+
+      const hasCreditInfo = row.provider === 'codex' || typeof row.hasCredits === 'boolean' || typeof row.unlimitedCredits === 'boolean';
+      let creditBalance = row.balance;
+      if (row.unlimitedCredits === true) {
+        creditBalance = t('label.unlimited');
+      } else if (creditBalance == null || creditBalance === '') {
+        if (row.hasCredits === false) creditBalance = 0;
+        if (row.hasCredits === true) creditBalance = t('label.creditsAvailable');
+      }
+      addGroup(undefined, [
+        ['plan', row.plan], ['account', row.account],
+        [hasCreditInfo ? 'creditBalance' : 'balance', creditBalance],
+      ]);
+      if (row.credited === true) {
+        addGroup(undefined, [['total', row.amount], ['nextReset', resetTime(row.resetAt, now, t)],
+          ['clear', date(row.clearAt)], ['clearAmount', row.clearAmount]]);
+        for (const pack of row.detail ?? []) {
+          addGroup(pack.name, [['remaining', pack.amount], ['capacity', pack.total]]);
+        }
+        for (const cycle of row.packageCycles ?? []) {
+          addGroup(cycle.name ? `${t('label.cycle')} · ${cycle.name}` : t('label.cycle'), [
+            ['remaining', cycle.amount], ['capacity', cycle.total],
+            ['starts', date(cycle.startsAt)], ['ends', date(cycle.endsAt)],
+          ]);
+        }
+      } else if (row.provider === 'codex' && row.limits?.length) {
+        for (const limit of row.limits) {
+          const windows = limit.windows.filter((win) => Number.isFinite(win.remaining) || resetTime(win.resetAt, now, t));
+          const singleUsageWindow = row.limits.length === 1 && limit.key === 'usage' && windows.length === 1;
+          const title = limit.name || t(`limit.${limit.key}`);
+          if (windows.length === 0 && limit.meteredFeature) addGroup(title, [['feature', limit.meteredFeature]]);
+          for (const [index, win] of windows.entries()) {
+            addGroup(singleUsageWindow ? undefined : `${title} · ${t(`window.${win.key}`)}`, [
+              ['feature', index === 0 ? limit.meteredFeature : undefined],
+              ['remaining', percent(win.remaining)],
+              ['nextReset', resetTime(win.resetAt, now, t)],
+            ]);
+          }
+        }
+      } else if (row.limits?.length) {
+        for (const limit of row.limits) {
+          const title = limit.name || t(`limit.${limit.key}`);
+          const facts = [['feature', limit.meteredFeature], ['allowed', flag(limit.allowed)], ['reached', flag(limit.reached)]];
+          if (limit.windows.length === 0) addGroup(title, facts);
+          for (const [index, win] of limit.windows.entries()) {
+            addWindow(`${title} · ${t(`window.${win.key}`)}`, win, index === 0 ? facts : []);
+          }
+        }
+      } else if (row.summaryWindows?.length || row.windows?.length || row.models?.length) {
+        const summary = row.summaryWindows ?? [];
+        const fallback = (row.windows ?? []).filter((win) => !summary.some((entry) => entry.key === win.key && entry.remaining !== undefined));
+        for (const win of [...summary, ...fallback]) {
+          addWindow([win.group, win.name || windowLabel(win.key, t)].filter(Boolean).join(' · '), win);
+        }
+        for (const model of row.models ?? []) addWindow(undefined, model, [['model', model.name]]);
+      } else {
+        addWindow(row.window, row);
+      }
+      return groups;
+    }
+
     /**
      * One account's reading, with its detail bubble.
      *
-     * The bubble is portalled into the document body because the stat line is a
-     * horizontal scroller, and a scroll container clips its descendants — drawn
-     * inside, the bubble vanished behind the clip. It is positioned from the
-     * item's own rect, so it tracks the row without any measurement machinery.
-     * @param props - the row, whether its label needs disambiguating, and the locale seat.
+     * The detail is portalled outside the horizontal scroller to avoid clipping.
+     * @param props - the account row and the locale seat.
      * @returns the reading.
      */
-    function ProviderReading({ row, index, t }) {
+    function ProviderReading({ row, t }) {
       const itemRef = React.useRef(null);
+      const detailRef = React.useRef(null);
+      const closeTimer = React.useRef(0);
+      const detailId = React.useId();
       const [anchor, setAnchor] = React.useState(null);
+      const open = anchor !== null;
+
+      const updateAnchor = React.useCallback(() => {
+        const rect = itemRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const viewportWidth = document.documentElement.clientWidth;
+        const viewportHeight = document.documentElement.clientHeight;
+        const width = Math.max(0, Math.min(240, viewportWidth - 16));
+        const edge = width / 2 + 8;
+        const above = rect.top - 8;
+        const below = viewportHeight - rect.bottom - 8;
+        const placeAbove = above >= below;
+        setAnchor({
+          maxWidth: width,
+          left: Math.max(edge, Math.min(rect.left + rect.width / 2, viewportWidth - edge)),
+          top: placeAbove ? undefined : Math.max(8, rect.bottom + 4),
+          bottom: placeAbove ? Math.max(8, viewportHeight - rect.top + 4) : undefined,
+          maxHeight: Math.max(0, placeAbove ? above - 4 : below - 4),
+        });
+      }, []);
+
+      React.useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+      React.useEffect(() => {
+        if (!open) return;
+        window.addEventListener('resize', updateAnchor);
+        const onScroll = (event) => {
+          if (!(event.target instanceof Node && detailRef.current?.contains(event.target))) updateAnchor();
+        };
+        window.addEventListener('scroll', onScroll, true);
+        return () => {
+          window.removeEventListener('resize', updateAnchor);
+          window.removeEventListener('scroll', onScroll, true);
+        };
+      }, [open, updateAnchor]);
 
       const exhausted = row.remaining === 0;
       // Multi-window rows (Antigravity) carry a five-hour and a seven-day
@@ -382,55 +443,28 @@ window.__ModuleLoader__.load({
         ? row.amount
         : hasWindows ? undefined
           : typeof row.remaining === 'number' ? `${row.remaining}%` : row.balance;
-      const label = index === undefined ? row.name : `${row.name} ${index}`;
+      const label = row.name;
 
-      const detail = [];
-      if (row.plan !== undefined) detail.push(`${t('label.plan')} ${row.plan}`);
-      if (row.account !== undefined) detail.push(`${t('label.account')} ${row.account}`);
-      if (row.credited === true && Array.isArray(row.detail) && row.detail.length > 0) {
-        // The line already states the total; the pools are a breakdown of what is
-        // left, so only the remaining amount is listed — the ceiling adds noise.
-        if (row.detail.length > 1) {
-          for (const pool of row.detail) {
-            const amount = pool.amount ?? '?';
-            detail.push(`${pool.name} ${amount}`);
-          }
-        }
-        detail.push(`${t('label.total')} ${row.amount ?? '?'}`);
-      } else if (hasWindows) {
-        // Each window is its own line: "5 小时 · 剩余 92% · 重置 今日 18:30".
-        for (const win of windows) {
-          const reset = win.resetAt !== undefined ? resetLabel(win.resetAt, t) : undefined;
-          const suffix = reset !== undefined ? ` · ${t('label.reset')} ${reset}` : '';
-          detail.push(`${windowLabel(win.key, t)} · ${t('label.remaining')} ${win.remaining}%${suffix}`);
-        }
-      } else if (row.window !== undefined && typeof row.remaining === 'number') {
-        detail.push(`${row.window} · ${t('label.remaining')} ${row.remaining}%`);
-      }
-      if (row.credited !== true && row.balance !== undefined) detail.push(`${t('label.balance')} ${row.balance}`);
-      if (row.clearAt !== undefined) {
-        const label = resetLabel(row.clearAt, t);
-        if (label !== undefined) {
-          const amt = row.clearAmount !== undefined ? ` (-${row.clearAmount})` : '';
-          detail.push(`${t('label.clear')} ${label}${amt}`);
-        }
-      }
-      // A single-window row states its reset here; a multi-window row already
-      // stated each window's own reset above.
-      if (!hasWindows && row.resetAt !== undefined) {
-        const label = resetLabel(row.resetAt, t);
-        if (label !== undefined) {
-          const prefix = row.clearAt !== undefined ? t('label.nextReset') : t('label.reset');
-          detail.push(`${prefix} ${label}`);
-        }
-      }
-
+      const detail = quotaDetails(row, t);
+      const hasDetail = detail.length > 0;
+      const cancelClose = () => window.clearTimeout(closeTimer.current);
       const show = () => {
-        const element = itemRef.current;
-        if (element === null) return;
-        setAnchor(element.getBoundingClientRect());
+        cancelClose();
+        updateAnchor();
       };
-      const hide = () => setAnchor(null);
+      const hide = () => {
+        cancelClose();
+        setAnchor(null);
+      };
+      const leave = () => {
+        cancelClose();
+        closeTimer.current = window.setTimeout(() => {
+          if (!detailRef.current?.contains(document.activeElement)) hide();
+        }, 180);
+      };
+      const onBlur = (event) => {
+        if (event.relatedTarget !== itemRef.current && !detailRef.current?.contains(event.relatedTarget)) leave();
+      };
 
       // The resting value: a multi-window row fans its windows out as compact
       // "5h 92% · 7d 88%" fragments; a single reading stays one value.
@@ -457,30 +491,57 @@ window.__ModuleLoader__.load({
         'data-exhausted': exhausted ? 'true' : 'false',
         tabIndex: 0,
         'aria-label': `${label} ${ariaValue ?? ''}`.trim(),
+        'aria-controls': open && hasDetail ? detailId : undefined,
+        'aria-keyshortcuts': hasDetail ? 'ArrowDown' : undefined,
         onMouseEnter: show,
-        onMouseLeave: hide,
+        onMouseLeave: leave,
         onFocus: show,
-        onBlur: hide,
+        onBlur,
+        onKeyDown: (event) => {
+          if (event.key === 'Escape' && open) {
+            event.stopPropagation();
+            hide();
+          }
+          if (event.key === 'ArrowDown' && detailRef.current) {
+            event.preventDefault();
+            detailRef.current.focus();
+          }
+        },
       }, [
-        h(Ring, { key: 'ring', percent: row.remaining, exhausted }),
+        Number.isFinite(row.remaining) && h(Ring, { key: 'ring', percent: row.remaining }),
         h('span', { key: 'name', className: 'dsh-quota-name' }, label),
         ...(Array.isArray(valueNodes) ? valueNodes : [valueNodes]),
       ]);
 
-      if (anchor === null || detail.length === 0) return item;
+      if (!open || !hasDetail) return item;
 
       const bubble = ReactDOM.createPortal(
-        h('span', {
+        h('div', {
+          id: detailId,
+          ref: detailRef,
           className: 'dsh-quota-detail',
-          role: 'tooltip',
-          style: {
-            position: 'fixed',
-            left: `${Math.round(anchor.left + anchor.width / 2)}px`,
-            top: `${Math.round(anchor.top - 8)}px`,
-            transform: 'translate(-50%, -100%)',
-            zIndex: 9999,
+          role: 'region',
+          'aria-label': label,
+          tabIndex: -1,
+          style: anchor,
+          onMouseEnter: cancelClose,
+          onMouseLeave: leave,
+          onFocus: cancelClose,
+          onBlur,
+          onKeyDown: (event) => {
+            if (event.key !== 'Escape') return;
+            event.stopPropagation();
+            itemRef.current?.focus();
+            hide();
           },
-        }, detail.map((line) => h('span', { key: line, className: 'dsh-quota-line' }, line))),
+        }, detail.map(({ title, fields }, position) => h('div', {
+          key: position, className: 'dsh-quota-detail-group',
+        }, [
+          title && h('div', { key: 'title', className: 'dsh-quota-detail-heading' }, title),
+          fields.length > 0 && h('dl', { key: 'fields', className: 'dsh-quota-fields' }, fields.map(([key, value], index) =>
+            h(React.Fragment, { key: `${key}:${index}` }, h('dt', null, t(`label.${key}`)), h('dd', null, value)),
+          )),
+        ]))),
         document.body,
       );
 
@@ -654,6 +715,13 @@ window.__ModuleLoader__.load({
      * @param props - the rows, the settings and setter, the anchor, and the locale seat.
      * @returns the panel.
      */
+    const settingsIcon = (path) => h('svg', {
+      width: 14, height: 14, viewBox: '0 0 16 16', 'aria-hidden': true,
+      fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+    }, h('path', { d: path }));
+    const resetIcon = () => settingsIcon('M2.5 3v3.8h3.8 M2.7 6.6a5.5 5.5 0 1 1 .8 5');
+    const reorderIcon = () => settingsIcon('M5.5 4h.01 M10.5 4h.01 M5.5 8h.01 M10.5 8h.01 M5.5 12h.01 M10.5 12h.01');
+
     function SettingsPanel({ rows, settings, update, onClose, t }) {
       const [draft, setDraft] = React.useState({});
       /** The account being dragged, and the one it is hovering. */
@@ -661,14 +729,8 @@ window.__ModuleLoader__.load({
       const panelRef = React.useRef(null);
 
       // A hidden account must still be listed here, or it could never come back.
-      const ordered = React.useMemo(() => {
-        const ranked = rows.map((row, index) => {
-          const place = settings.order.indexOf(row.id);
-          return { row, key: place === -1 ? rows.length + index : place };
-        });
-        ranked.sort((a, b) => a.key - b.key);
-        return ranked.map(({ row }) => row);
-      }, [rows, settings.order]);
+      const ordered = React.useMemo(() => orderRows(rows, settings.order), [rows, settings.order]);
+      const dragPosition = ordered.findIndex((row) => row.id === drag.from);
 
       React.useEffect(() => {
         const onPointerDown = (event) => {
@@ -731,7 +793,19 @@ window.__ModuleLoader__.load({
         });
       };
 
-      const reset = () => update(() => EMPTY_SETTINGS);
+      const clearDraft = (id) => setDraft((current) => {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+      const reset = () => {
+        setDraft({});
+        update((current) => resetDisplay(current));
+      };
+      const resetRow = (id) => {
+        clearDraft(id);
+        update((current) => resetDisplay(current, id));
+      };
 
       return h('div', {
         ref: panelRef,
@@ -744,33 +818,24 @@ window.__ModuleLoader__.load({
           h('button', {
             key: 'reset',
             type: 'button',
-            className: 'dsh-quota-panel-reset',
+            className: 'dsh-quota-panel-icon dsh-quota-panel-reset',
+            'aria-label': t('settings.reset'),
+            title: t('settings.reset'),
             onClick: reset,
-          }, t('settings.reset')),
+          }, resetIcon()),
         ]),
         h('ul', { key: 'list', className: 'dsh-quota-panel-list' },
-          ordered.map((row, index) => {
+          ordered.map((row, position) => {
             const entry = settings.entries[row.id];
             const hidden = entry?.hidden === true;
-            const name = entry?.name ?? row.name;
+            const name = entry?.name ?? row.defaultName;
             return h('li', {
               key: row.id,
               className: 'dsh-quota-panel-row',
               'data-hidden': hidden ? 'true' : 'false',
               'data-dragging': drag.from === row.id ? 'true' : 'false',
-              'data-over': drag.over === row.id && drag.from !== row.id ? 'true' : 'false',
-              draggable: true,
-              onDragStart: (event) => {
-                // The row itself is draggable, but the text field inside it must
-                // keep its own text-selection drag.
-                if (event.target instanceof HTMLElement && event.target.tagName === 'INPUT' && event.target.type === 'text') {
-                  event.preventDefault();
-                  return;
-                }
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', row.id);
-                setDrag({ from: row.id, over: null });
-              },
+              'data-drop-edge': drag.over === row.id && dragPosition >= 0 && dragPosition !== position
+                ? (dragPosition < position ? 'after' : 'before') : undefined,
               onDragOver: (event) => {
                 if (drag.from === null) return;
                 event.preventDefault();
@@ -801,25 +866,47 @@ window.__ModuleLoader__.load({
                 type: 'text',
                 className: 'dsh-quota-panel-input',
                 value: draft[row.id] ?? name,
-                placeholder: row.name,
-                'aria-label': `${t('settings.name')} ${row.name}`,
+                placeholder: row.defaultName,
+                title: draft[row.id] || name,
+                'aria-label': `${t('settings.name')} ${row.defaultName}`,
                 onChange: (event) => {
                   const value = event.target.value;
                   setDraft((current) => ({ ...current, [row.id]: value }));
                   rename(row.id, value);
                 },
-                onBlur: () => setDraft((current) => {
-                  const next = { ...current };
-                  delete next[row.id];
-                  return next;
-                }),
+                onBlur: () => clearDraft(row.id),
               }),
-              h('span', {
-                key: 'handle',
-                className: 'dsh-quota-panel-handle',
-                'aria-hidden': 'true',
-                title: t('settings.drag'),
-              }, '⠿'),
+              h('div', { key: 'actions', className: 'dsh-quota-panel-actions' }, [
+                h('button', {
+                  key: 'reset',
+                  type: 'button',
+                  className: 'dsh-quota-panel-icon dsh-quota-panel-reset',
+                  'aria-label': t('settings.resetAccount', { name: row.defaultName }),
+                  title: t('settings.resetAccount', { name: row.defaultName }),
+                  onClick: () => resetRow(row.id),
+                }, resetIcon()),
+                h('button', {
+                  key: 'handle',
+                  type: 'button',
+                  className: 'dsh-quota-panel-icon dsh-quota-panel-handle',
+                  draggable: true,
+                  'aria-label': `${t('settings.drag')} ${row.defaultName}`,
+                  'aria-keyshortcuts': 'ArrowUp ArrowDown',
+                  title: t('settings.drag'),
+                  onDragStart: (event) => {
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', row.id);
+                    setDrag({ from: row.id, over: null });
+                  },
+                  onKeyDown: (event) => {
+                    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const target = ordered[position + (event.key === 'ArrowUp' ? -1 : 1)];
+                    if (target) reorder(row.id, target.id);
+                  },
+                }, reorderIcon()),
+              ]),
             ]);
           })),
       ]);
@@ -830,23 +917,20 @@ window.__ModuleLoader__.load({
      * Renders nothing when no account reports a reading.
      */
     function BalanceBar({ ctx, t }) {
-      const all = useQuotas(ctx);
+      const quotaRows = useQuotas(ctx);
+      const all = React.useMemo(() => withDefaultNames(quotaRows), [quotaRows]);
       const [settings, update] = useSettings();
       const [open, setOpen] = React.useState(false);
       const wrapperRef = React.useRef(null);
 
       const rows = React.useMemo(() => applySettings(all, settings), [all, settings]);
-      // Accounts of one provider are numbered in display order; a provider with a
-      // single account keeps its bare name. Computed before the early return so
-      // the hook order never depends on whether rows exist.
-      const indexes = React.useMemo(() => accountIndexes(rows), [rows]);
 
       if (all.length === 0) return null;
 
       const children = [];
       rows.forEach((row, position) => {
         if (position > 0) children.push(h('span', { key: `sep:${row.id}`, className: 'dsh-quota-sep', 'aria-hidden': 'true' }));
-        children.push(h(ProviderReading, { key: row.id, row, index: indexes.get(row.id), t }));
+        children.push(h(ProviderReading, { key: row.id, row, t }));
       });
 
       // The settings control sits beside the scroller, never inside it: it has to
@@ -866,7 +950,7 @@ window.__ModuleLoader__.load({
         },
       }, h(IconSettingsOutlineRegular, { size: 13 }));
 
-      return h('div', { ref: wrapperRef, className: 'dsh-quota-wrap' }, [
+      const bar = h('div', { ref: wrapperRef, className: 'dsh-quota-wrap' }, [
         h('div', { key: 'row', className: 'dsh-quota-row' }, [
           h(ScrollLine, { key: 'line', 'aria-label': t('bar.aria') }, children),
           settingsButton,
@@ -882,6 +966,36 @@ window.__ModuleLoader__.load({
           })
           : null,
       ]);
+      return h('div', { className: 'dsh-quota-dock' }, bar);
+    }
+
+    function HeroQuotaFrame({ ctx, hero, children, t }) {
+      const frame = React.useRef(null);
+      const [dock, setDock] = React.useState(null);
+
+      React.useLayoutEffect(() => {
+        if (!hero) {
+          setDock(null);
+          return;
+        }
+        const element = frame.current;
+        // The hero renders the native dock element but skips the session dock slot.
+        const findDock = () => {
+          const scroller = element.querySelector('[data-conversation-scroll]');
+          setDock(scroller?.querySelector(
+            ':scope > [data-composer-seat] [data-composer-card] + [data-composer-dock]',
+          ) ?? null);
+        };
+        findDock();
+        const observer = new MutationObserver(findDock);
+        observer.observe(element, { childList: true, subtree: true });
+        return () => observer.disconnect();
+      }, [hero]);
+
+      return h('div', { ref: frame, style: { display: 'contents' } },
+        children,
+        hero && dock !== null ? ReactDOM.createPortal(h(BalanceBar, { ctx, t }), dock) : null,
+      );
     }
 
     const STYLESHEET = `
@@ -1039,7 +1153,8 @@ window.__ModuleLoader__.load({
   bottom: calc(100% + 8px);
   z-index: 9998;
   box-sizing: border-box;
-  width: 300px;
+  width: 216px;
+  max-width: calc(100vw - 16px);
   max-height: 320px;
   overflow-y: auto;
   padding: 8px;
@@ -1072,16 +1187,83 @@ window.__ModuleLoader__.load({
   font-weight: 500;
 }
 
-.dsh-quota-panel-reset {
-  border: none;
-  background: transparent;
+.dsh-quota-panel-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  color: var(--dsw-alias-label-tertiary);
+  border: none;
+  border-radius: var(--dsw-radius-sm, 4px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
   cursor: pointer;
-  font: inherit;
 }
 
-.dsh-quota-panel-reset:hover { color: var(--dsw-alias-label-primary); }
+.dsh-quota-panel-icon:hover,
+.dsh-quota-panel-icon:focus-visible {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.dsh-quota-panel-icon.dsh-quota-panel-reset { color: var(--dsw-alias-label-tertiary); }
+
+.dsh-quota-panel-reset:hover,
+.dsh-quota-panel-reset:focus-visible { color: var(--dsw-alias-label-secondary); }
+
+.dsh-quota-panel-actions {
+  position: absolute;
+  inset-inline-end: 2px;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  isolation: isolate;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.dsh-quota-panel-actions::before {
+  content: '';
+  position: absolute;
+  inset: 3px 0;
+  inset-inline-start: -14px;
+  z-index: -1;
+  background-color: var(--dsw-alias-bg-base);
+  background-image: linear-gradient(var(--dsw-alias-bg-layer-2), var(--dsw-alias-bg-layer-2));
+  mask-image: linear-gradient(to right, transparent, black 14px);
+}
+
+.dsh-quota-panel-actions:dir(rtl)::before {
+  mask-image: linear-gradient(to left, transparent, black 14px);
+}
+
+.dsh-quota-panel-row:hover > .dsh-quota-panel-actions,
+.dsh-quota-panel-row:has(:focus-visible) > .dsh-quota-panel-actions,
+.dsh-quota-panel-row[data-dragging='true'] > .dsh-quota-panel-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .dsh-quota-panel-row:has(> .dsh-quota-panel-input:focus) > .dsh-quota-panel-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (hover: none) {
+  .dsh-quota-panel-row:focus-within > .dsh-quota-panel-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsh-quota-panel-actions { transition: none; }
+}
 
 .dsh-quota-panel-list {
   display: flex;
@@ -1093,6 +1275,7 @@ window.__ModuleLoader__.load({
 }
 
 .dsh-quota-panel-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1100,7 +1283,7 @@ window.__ModuleLoader__.load({
   border-radius: var(--dsw-radius-sm, 4px);
 }
 
-.dsh-quota-panel-row[data-hidden='true'] { opacity: 0.5; }
+.dsh-quota-panel-row[data-hidden='true'] > input { opacity: 0.5; }
 
 .dsh-quota-panel-check {
   flex: none;
@@ -1132,25 +1315,13 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12));
 }
 
-/* Rows are reordered by dragging: the grip is the affordance, the whole row is
-   the drop target, and the row being hovered shows where the item will land. */
-.dsh-quota-panel-handle {
-  flex: none;
-  width: 14px;
-  color: var(--dsw-alias-label-caption);
-  cursor: grab;
-  font-size: 12px;
-  line-height: 1;
-  user-select: none;
-  text-align: center;
-}
-
-.dsh-quota-panel-row:active .dsh-quota-panel-handle { cursor: grabbing; }
+.dsh-quota-panel-handle { cursor: grab; }
+.dsh-quota-panel-handle:active { cursor: grabbing; }
 
 .dsh-quota-panel-row[data-dragging='true'] { opacity: 0.4; }
 
-/* The landing row: a line above it shows the item will be inserted there. */
-.dsh-quota-panel-row[data-over='true'] {
+.dsh-quota-panel-row[data-drop-edge='after'] { box-shadow: inset 0 -2px 0 var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); }
+.dsh-quota-panel-row[data-drop-edge='before'] {
   box-shadow: inset 0 2px 0 var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary));
 }
 
@@ -1216,12 +1387,16 @@ window.__ModuleLoader__.load({
    Appearance only — position and visibility come from the component, which
    places the bubble from the item's own rect. */
 .dsh-quota-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 10px;
+  width: max-content;
   box-sizing: border-box;
-  min-width: 132px;
-  max-width: 280px;
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 9999;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px 11px;
   border-radius: var(--dsw-radius-lg, 10px);
   border: 0.5px solid var(--dsw-alias-border-l2, var(--dsw-alias-border-l1));
@@ -1238,14 +1413,38 @@ window.__ModuleLoader__.load({
   line-height: 17px;
   font-variant-numeric: normal;
   white-space: normal;
-  pointer-events: none;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
 }
 
-/* One per line, each with a label and a value that cannot be confused. */
-.dsh-quota-line {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.dsh-quota-detail-group,
+.dsh-quota-fields {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: subgrid;
+  gap: 2px 10px;
+  min-width: 0;
+  margin: 0;
+}
+
+.dsh-quota-detail-group + .dsh-quota-detail-group {
+  padding-top: 5px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.dsh-quota-detail-heading {
+  grid-column: 1 / -1;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+
+.dsh-quota-fields dt { color: var(--dsw-alias-label-secondary); }
+
+.dsh-quota-fields dd {
+  margin: 0;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 `;
@@ -1261,15 +1460,38 @@ window.__ModuleLoader__.load({
               'label.balance': '余额',
               'label.plan': '套餐',
               'label.account': '账号',
-              'label.remaining': '剩余',
-              'label.reset': '重置',
+              'label.remaining': '剩余额度',
               'label.nextReset': '下次重置',
-              'label.clear': '最近清空',
-              'label.total': '剩余合计',
-              'label.today': '今日',
-              'label.tomorrow': '明日',
-              'label.yesterday': '昨日',
-              'label.inDays': '{n} 天后',
+              'label.clear': '下次清空',
+              'label.clearAmount': '待清空',
+              'label.accountName': '账号名称',
+              'label.total': '剩余额度',
+              'label.capacity': '总额度',
+              'label.used': '已用',
+              'label.creditBalance': '积分余额',
+              'label.creditsAvailable': '可用，数额未知',
+              'label.unlimited': '不限',
+              'label.cycle': '额度周期',
+              'label.starts': '开始',
+              'label.ends': '到期',
+              'label.feature': '功能',
+              'label.duration': '时长',
+              'label.seconds': '{n} 秒',
+              'time.daysHours': '{days} 天 {hours} 小时',
+              'time.hoursMinutes': '{hours} 小时 {minutes} 分',
+              'time.minutes': '{n} 分钟',
+              'time.in': '{duration}后',
+              'time.ago': '{duration}前',
+              'label.allowed': '可用',
+              'label.reached': '已达上限',
+              'label.model': '模型',
+              'label.yes': '是',
+              'label.no': '否',
+              'limit.usage': '常规用量',
+              'limit.review': '代码审查',
+              'limit.extra': '额外用量',
+              'window.primary': '主窗口',
+              'window.secondary': '次窗口',
               'window.5h': '5小时',
               'window.7d': '7天',
               'settings.open': '额度显示设置',
@@ -1277,22 +1499,46 @@ window.__ModuleLoader__.load({
               'settings.visible': '是否显示',
               'settings.name': '名称',
               'settings.drag': '拖动排序',
-              'settings.reset': '恢复默认',
+              'settings.reset': '恢复全部默认名称和显示状态',
+              'settings.resetAccount': '恢复 {name} 的默认名称和显示状态',
             }],
             ['en', {
               'bar.aria': 'Remaining balance',
               'label.balance': 'Balance',
               'label.plan': 'Plan',
               'label.account': 'Account',
-              'label.remaining': 'Remaining',
-              'label.reset': 'Resets',
+              'label.remaining': 'Remaining quota',
               'label.nextReset': 'Next reset',
               'label.clear': 'Next clear',
-              'label.total': 'Total left',
-              'label.today': 'Today',
-              'label.tomorrow': 'Tomorrow',
-              'label.yesterday': 'Yesterday',
-              'label.inDays': 'In {n} days',
+              'label.clearAmount': 'Amount expiring',
+              'label.accountName': 'Account name',
+              'label.total': 'Total remaining',
+              'label.capacity': 'Total quota',
+              'label.used': 'Used',
+              'label.creditBalance': 'Credit balance',
+              'label.creditsAvailable': 'Available, amount unknown',
+              'label.unlimited': 'Unlimited',
+              'label.cycle': 'Quota cycle',
+              'label.starts': 'Starts',
+              'label.ends': 'Expires',
+              'label.feature': 'Feature',
+              'label.duration': 'Duration',
+              'label.seconds': '{n} sec',
+              'time.daysHours': '{days}d {hours}h',
+              'time.hoursMinutes': '{hours}h {minutes}m',
+              'time.minutes': '{n} min',
+              'time.in': 'in {duration}',
+              'time.ago': '{duration} ago',
+              'label.allowed': 'Allowed',
+              'label.reached': 'Limit reached',
+              'label.model': 'Model',
+              'label.yes': 'Yes',
+              'label.no': 'No',
+              'limit.usage': 'Standard usage',
+              'limit.review': 'Code review',
+              'limit.extra': 'Additional usage',
+              'window.primary': 'Primary window',
+              'window.secondary': 'Secondary window',
               'window.5h': '5h',
               'window.7d': '7d',
               'settings.open': 'Display settings',
@@ -1300,7 +1546,8 @@ window.__ModuleLoader__.load({
               'settings.visible': 'Visible',
               'settings.name': 'Name',
               'settings.drag': 'Drag to reorder',
-              'settings.reset': 'Reset',
+              'settings.reset': 'Reset all names and visibility',
+              'settings.resetAccount': 'Reset name and visibility for {name}',
             }],
           ];
           try {
@@ -1320,9 +1567,14 @@ window.__ModuleLoader__.load({
           return () => style.remove();
         }, 'quota-bar: styles');
 
-        // The reading lives in the composer's own stat line, so nothing is
-        // registered at `shell.bottom`: a second copy in the window's bottom
-        // corner would duplicate the same numbers.
+        const heroFrameSlot = 'conversation.hero.frame';
+        ctx.slots.inject(heroFrameSlot, () => ctx.slots.register({
+          name: heroFrameSlot,
+          id: 'quota-bar',
+          locale: NS,
+        }, function HeroQuota({ hero, children, t }) {
+          return h(HeroQuotaFrame, { ctx, hero, children, t });
+        }));
 
         // Replace the composer's own statistics line (ui-chat registers the
         // `activity` and `usage` cells there) with the balance reading. Same cell
@@ -1335,8 +1587,8 @@ window.__ModuleLoader__.load({
             order: 0,
             priority: -1,
             locale: NS,
-          }, function DockQuota(props) {
-            return h('div', { className: 'dsh-quota-dock' }, h(BalanceBar, { ctx, t: props.t }));
+          }, function DockQuota({ t }) {
+            return h(BalanceBar, { ctx, t });
           });
           yield ctx.slots.register({
             name: 'conversation.composer.dock',

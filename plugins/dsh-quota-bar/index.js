@@ -57,6 +57,16 @@ const readLogins = async () => {
 
 /** A number rounded for display. */
 const formatAmount = (value) => String(Math.round(value * 100) / 100);
+const finiteNumber = (value) => {
+  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+};
+const dateIso = (value) => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+};
 
 // ---------------------------------------------------------------------------
 // WorkBuddy
@@ -120,6 +130,7 @@ const queryWorkBuddy = async (auth) => {
   let resetAt;
   let clearAt;
   let clearAmount;
+  let accounts = [];
   try {
     const codes = packages.map((pkg) => pkg?.PackageCode).filter(Boolean);
     const headers = {
@@ -166,7 +177,7 @@ const queryWorkBuddy = async (auth) => {
       }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
 
-    const accounts = [
+    accounts = [
       ...(Array.isArray(freeRes?.data?.Accounts) ? freeRes.data.Accounts : []),
       ...(Array.isArray(paidRes?.data?.Accounts) ? paidRes.data.Accounts : []),
     ];
@@ -222,7 +233,15 @@ const queryWorkBuddy = async (auth) => {
     clearAmount,
     detail: packages.map((pkg) => ({
       name: typeof pkg?.PackageName === 'string' && pkg.PackageName !== '' ? pkg.PackageName : 'Credits',
-      amount: formatAmount(Number(pkg?.CycleRemainCapacity) || 0),
+      amount: finiteNumber(pkg?.CycleRemainCapacity),
+      total: finiteNumber(pkg?.CycleTotalCapacity ?? pkg?.CycleCapacityTotal),
+    })),
+    packageCycles: accounts.map((entry) => ({
+      name: typeof entry?.PackageName === 'string' ? entry.PackageName : undefined,
+      amount: finiteNumber(entry?.CycleCapacityRemainPrecise ?? entry?.CycleCapacityRemain),
+      total: finiteNumber(entry?.CycleCapacityTotalPrecise ?? entry?.CycleCapacityTotal),
+      startsAt: dateIso(entry?.CycleStartTime),
+      endsAt: dateIso(entry?.CycleEndTime),
     })),
   };
 };
@@ -269,11 +288,42 @@ const queryCodex = async (auth) => {
   if (!response.ok) return undefined;
 
   const payload = await response.json();
-  const window = payload?.rate_limit?.primary_window;
-  const used = Number(window?.used_percent);
-  if (!Number.isFinite(used)) return undefined;
-
-  const resetAt = Number(window?.reset_at);
+  const limits = [];
+  const addLimit = (key, limit, name, meteredFeature) => {
+    if (!limit || typeof limit !== 'object') return;
+    const windows = [];
+    for (const [windowKey, window] of [['primary', limit.primary_window], ['secondary', limit.secondary_window]]) {
+      if (!window || typeof window !== 'object') continue;
+      const used = finiteNumber(window.used_percent);
+      const reset = finiteNumber(window.reset_at);
+      const resetAfter = finiteNumber(window.reset_after_seconds);
+      windows.push({
+        key: windowKey,
+        used,
+        remaining: used === undefined ? undefined : Math.max(0, Math.min(100, 100 - used)),
+        durationSeconds: finiteNumber(window.limit_window_seconds),
+        resetAt: dateIso(reset === undefined ? undefined : reset * 1000)
+          ?? dateIso(resetAfter === undefined ? undefined : Date.now() + resetAfter * 1000),
+      });
+    }
+    limits.push({
+      key, name, meteredFeature, windows,
+      allowed: typeof limit.allowed === 'boolean' ? limit.allowed : undefined,
+      reached: typeof limit.limit_reached === 'boolean' ? limit.limit_reached : undefined,
+    });
+  };
+  addLimit('usage', payload?.rate_limit);
+  addLimit('review', payload?.code_review_rate_limit);
+  const extra = Array.isArray(payload?.additional_rate_limits) ? payload.additional_rate_limits : [];
+  for (const entry of extra) {
+    addLimit('extra', entry?.rate_limit,
+      typeof entry?.limit_name === 'string' ? entry.limit_name : undefined,
+      typeof entry?.metered_feature === 'string' ? entry.metered_feature : undefined);
+  }
+  const credits = payload?.credits;
+  const balance = finiteNumber(credits?.balance);
+  const reading = limits.find((limit) => limit.key === 'usage')?.windows.find((window) => window.remaining !== undefined);
+  if (limits.length === 0 && !credits) return undefined;
   return {
     id: 'codex',
     provider: 'codex',
@@ -281,9 +331,12 @@ const queryCodex = async (auth) => {
     account: typeof payload?.email === 'string' ? payload.email : undefined,
     plan: typeof payload?.plan_type === 'string' ? payload.plan_type : undefined,
     credited: false,
-    remaining: Math.max(0, Math.min(100, Math.round(100 - used))),
-    resetAt: Number.isFinite(resetAt) ? new Date(resetAt * 1000).toISOString() : undefined,
-    detail: [],
+    remaining: reading?.remaining === undefined ? undefined : Math.round(reading.remaining),
+    resetAt: reading?.resetAt,
+    balance: balance === undefined ? undefined : String(balance),
+    hasCredits: typeof credits?.has_credits === 'boolean' ? credits.has_credits : undefined,
+    unlimitedCredits: typeof credits?.unlimited === 'boolean' ? credits.unlimited : undefined,
+    limits,
   };
 };
 
@@ -333,8 +386,8 @@ const antigravityWindowKey = (bucket) => {
 
 /** Percent remaining from a bucket's `remainingFraction`, clamped and rounded. */
 const antigravityPercent = (fraction) => {
-  const value = Number(fraction);
-  if (!Number.isFinite(value)) return undefined;
+  const value = finiteNumber(fraction);
+  if (value === undefined) return undefined;
   return Math.max(0, Math.min(100, Math.round(value * 100)));
 };
 
@@ -382,12 +435,11 @@ const queryAntigravity = async (auth) => {
   const summary = summaryRes?.ok ? await summaryRes.json().catch(() => undefined) : undefined;
   const perModel = perModelRes?.ok ? await perModelRes.json().catch(() => undefined) : undefined;
 
-  /** @type {Map<string, { pool: {id:string,label:string}, windows: Map<string,{key:string,order:number,remaining:number,resetAt?:string}> }>} */
   const pools = new Map();
   const ensurePool = (pool) => {
     let entry = pools.get(pool.id);
     if (entry === undefined) {
-      entry = { pool, windows: new Map() };
+      entry = { pool, windows: new Map(), models: [], summaryWindows: [] };
       pools.set(pool.id, entry);
     }
     return entry;
@@ -404,9 +456,14 @@ const queryAntigravity = async (auth) => {
     const entry = ensurePool(pool);
     for (const bucket of buckets) {
       const remaining = antigravityPercent(bucket?.remainingFraction);
-      if (remaining === undefined) continue;
       const { key, order } = antigravityWindowKey(bucket);
-      const resetAt = typeof bucket?.resetTime === 'string' ? bucket.resetTime : undefined;
+      const resetAt = dateIso(bucket?.resetTime);
+      entry.summaryWindows.push({ key, remaining, resetAt,
+        name: typeof bucket?.displayName === 'string' ? bucket.displayName : undefined,
+        group: typeof group?.displayName === 'string' ? group.displayName : undefined,
+        description: typeof group?.description === 'string' ? group.description : undefined,
+      });
+      if (remaining === undefined) continue;
       const previous = entry.windows.get(key);
       // Keep the tightest reading for a window if a pool reports it twice.
       if (previous === undefined || remaining < previous.remaining) {
@@ -422,11 +479,11 @@ const queryAntigravity = async (auth) => {
     const modelId = bucket?.modelId;
     if (typeof modelId !== 'string' || modelId === '') continue;
     const remaining = antigravityPercent(bucket?.remainingFraction);
-    if (remaining === undefined) continue;
     const pool = antigravityPool(modelId);
     const entry = ensurePool(pool);
-    if (entry.windows.has('5h')) continue; // Summary already speaks for this pool.
-    const resetAt = typeof bucket?.resetTime === 'string' ? bucket.resetTime : undefined;
+    const resetAt = dateIso(bucket?.resetTime);
+    entry.models.push({ name: modelId, remaining, resetAt });
+    if (remaining === undefined || entry.summaryWindows.some((window) => window.key === '5h' && window.remaining !== undefined)) continue;
     const previous = entry.windows.get('5h');
     if (previous === undefined || remaining < previous.remaining) {
       entry.windows.set('5h', { key: '5h', order: 0, remaining, resetAt });
@@ -434,9 +491,9 @@ const queryAntigravity = async (auth) => {
   }
 
   const rows = [];
-  for (const { pool, windows } of pools.values()) {
+  for (const { pool, windows, models, summaryWindows } of pools.values()) {
     const ordered = [...windows.values()].sort((a, b) => a.order - b.order);
-    if (ordered.length === 0) continue;
+    if (ordered.length === 0 && models.length === 0 && summaryWindows.length === 0) continue;
     // The row's own reading is its tightest window, matching the earlier intent:
     // the window that runs out first is what the reader most needs to see.
     const tightest = ordered.reduce((worst, w) => (w.remaining < worst.remaining ? w : worst), ordered[0]);
@@ -445,14 +502,11 @@ const queryAntigravity = async (auth) => {
       provider: 'antigravity',
       name: `Antigravity · ${pool.label}`,
       credited: false,
-      remaining: tightest.remaining,
-      resetAt: tightest.resetAt,
-      windows: ordered.map((w) => ({
-        key: w.key,
-        remaining: w.remaining,
-        resetAt: w.resetAt,
-      })),
-      detail: [],
+      remaining: tightest?.remaining,
+      resetAt: tightest?.resetAt,
+      windows: ordered.map(({ key, remaining, resetAt }) => ({ key, remaining, resetAt })),
+      summaryWindows,
+      models,
     });
   }
   return rows;

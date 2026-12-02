@@ -3,8 +3,8 @@
  *
  *  1. Keep a project icon in front of every session row, in every state.
  *  2. Move the row's status marker to the trailing edge.
- *  3. Hide the relative time while that row shows a status marker, and hide the
- *     marker itself while the row is hovered (the hover strip takes its place).
+ *  3. Hide the relative time while a status marker is present. Keep the blue
+ *     completion dot next to the row actions on hover.
  *  4. Paint the same project icon into the workspace (project) row, in place of
  *     the shipped folder glyph, so a project is identified by its own artwork
  *     rather than by a generic folder.
@@ -148,15 +148,24 @@ ${ROW} > :first-child:has([data-state]) > [data-state] { flex: none; }
 /* 3. A row showing a non-idle status hides its relative time. */
 ${ROW}:has([data-state]:not([data-state="idle"])) > :nth-child(3) { display: none !important; }
 
-/* 4. A pinned row keeps its pin glyph before the trailing marker. */
+/* 4. Keep the row's trailing controls ahead of the unread dot. */
 ${ROW} > :nth-child(4) { order: 8; }
 
-/* 5. The hover strip stays last, so it can replace the marker in place. */
+/* 5. The hover strip can replace the other status markers in place. */
 ${ROW} > :nth-child(5) { order: 10; }
 
-/* 6. Hovering a row hides its status marker: the hover strip takes that spot,
-   so the two would otherwise stack on the trailing edge. */
-${ROW}:hover > :first-child:has([data-state]) { display: none !important; }
+/* 6. Hover actions replace other status markers. Unread completion stays
+   visible after the actions, with the native status text still accessible. */
+${ROW}:hover > :first-child:has([data-state]:not([data-state="done"])) { display: none !important; }
+${ROW} > :first-child > [data-state="done"] { display: none; }
+${ROW} > :first-child:has(> [data-state="done"])::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background-color: var(--dsw-alias-brand-primary-new-colorprimary-new-color);
+}
 
 /* 7. The row never shows a time label on hover either — the marker and the
    hover strip own the trailing edge, and a timestamp beside them reads as
@@ -467,24 +476,56 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
         ctx.effect(() => {
           /** The signature last written to each row (weak: rows may unmount). */
           const written = new WeakMap();
-          /** Object URLs for project artwork, keyed by project path. */
+          /**
+           * Artwork results, keyed by project path (and `session\0<id>`), each an
+           * entry `{ promise, settledAt, ok }`.
+           *
+           * A *successful* lookup is cached for the page's lifetime. A *failed*
+           * lookup (404 / network error) is only cached briefly: the Host may
+           * report "no icon" while it is still re-scanning a directory, right
+           * after a plugin reload, or after a 60 s discovery-cache refill. If a
+           * failure were cached forever, every row of that project would stay a
+           * letter tile for the whole session even after the icon became
+           * available. So `artworkFor` re-fetches once a failed entry is older
+           * than RETRY_MS, letting the row heal on the next reconcile pass.
+           */
           const iconCache = new Map();
+          /** How long a failed (no-icon) lookup is trusted before retrying. */
+          const RETRY_MS = 15_000;
+
+          /**
+           * Fetch artwork once, caching success forever and failure for RETRY_MS.
+           * @param key - cache key.
+           * @param url - absolute Host icon URL.
+           * @param now - current timestamp (ms).
+           * @returns a promise of an object URL, or of null when it has no icon.
+           */
+          const lookup = (key, url, now) => {
+            const hit = iconCache.get(key);
+            if (hit !== undefined) {
+              // Reuse a success, or a failure that is still fresh.
+              if (hit.ok || now - hit.settledAt < RETRY_MS) return hit.promise;
+            }
+            const entry = { promise: null, settledAt: now, ok: false };
+            entry.promise = fetch(url, { credentials: 'same-origin' })
+              .then((response) => (response.ok ? response.blob() : null))
+              .then((blob) => (blob === null ? null : URL.createObjectURL(blob)))
+              .catch(() => null)
+              .then((result) => {
+                entry.ok = result !== null;
+                entry.settledAt = Date.now();
+                return result;
+              });
+            iconCache.set(key, entry);
+            return entry.promise;
+          };
 
           /**
            * The artwork URL for a project, fetched once and reused.
            * @param projectPath - the project directory.
            * @returns a promise of an object URL, or of null when it has no icon.
            */
-          const artworkFor = (projectPath) => {
-            const hit = iconCache.get(projectPath);
-            if (hit !== undefined) return hit;
-            const pending = fetch(iconUrl(projectPath), { credentials: 'same-origin' })
-              .then((response) => (response.ok ? response.blob() : null))
-              .then((blob) => (blob === null ? null : URL.createObjectURL(blob)))
-              .catch(() => null);
-            iconCache.set(projectPath, pending);
-            return pending;
-          };
+          const artworkFor = (projectPath) => lookup(projectPath, iconUrl(projectPath), Date.now());
 
           /**
            * The artwork URL for one Session, resolved Host-side from its log.
@@ -495,17 +536,11 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
            * @param sessionId - the Session whose project icon is requested.
            * @returns a promise of an object URL, or of null when it has no icon.
            */
-          const sessionArtworkFor = (sessionId) => {
-            const key = `session\u0000${sessionId}`;
-            const hit = iconCache.get(key);
-            if (hit !== undefined) return hit;
-            const pending = fetch(hostUrl(SESSION_ROUTE, `session=${encodeURIComponent(sessionId)}`), { credentials: 'same-origin' })
-              .then((response) => (response.ok ? response.blob() : null))
-              .then((blob) => (blob === null ? null : URL.createObjectURL(blob)))
-              .catch(() => null);
-            iconCache.set(key, pending);
-            return pending;
-          };
+          const sessionArtworkFor = (sessionId) => lookup(
+            `session\u0000${sessionId}`,
+            hostUrl(SESSION_ROUTE, `session=${encodeURIComponent(sessionId)}`),
+            Date.now(),
+          );
 
           /** Quote a string for use as the `content` value of a pseudo-element. */
           const contentString = (text) => `"${String(text).replace(/["\\]/g, '\\$&')}"`;
@@ -517,6 +552,20 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
             row.style.removeProperty('--rsr-tile-bg');
             row.style.removeProperty('--rsr-tile-fg');
             written.delete(row);
+          };
+
+          /**
+           * Ask for one more reconcile pass after RETRY_MS, so a row whose icon
+           * lookup missed (and was therefore unlocked) can heal once the failed
+           * cache entry ages out. Coalesced: at most one pending retry exists.
+           */
+          let retryTimer = 0;
+          const retryLater = () => {
+            if (retryTimer !== 0) return;
+            retryTimer = setTimeout(() => {
+              retryTimer = 0;
+              schedule();
+            }, RETRY_MS);
           };
 
           const reconcile = () => {
@@ -551,7 +600,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
                 // that has not delivered the catalog yet never degrades a row.
                 sessionArtworkFor(sessionId).then((url) => {
                   if (written.get(row) !== signature || !row.isConnected) return;
-                  if (url === null) return;
+                  if (url === null) { retryLater(); return; }
                   row.style.setProperty('--rsr-url', `url("${url}")`);
                   row.style.setProperty('--rsr-letter', '""');
                   row.style.setProperty('--rsr-tile-bg', 'transparent');
@@ -575,6 +624,11 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
                   const tile = tileColour(projectPath ?? label);
                   row.style.setProperty('--rsr-tile-bg', tile);
                   row.style.setProperty('--rsr-tile-fg', readableOn(tile));
+                  // A miss may be transient (Host still scanning, plugin reload,
+                  // cache refill). Unlock the row so a later pass retries once the
+                  // cached failure ages out, instead of freezing the letter tile.
+                  if (written.get(row) === pendingSignature) written.delete(row);
+                  retryLater();
                   return;
                 }
                 row.style.setProperty('--rsr-url', `url("${url}")`);
@@ -614,6 +668,8 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
                 if (url === null) {
                   row.removeAttribute(WORKSPACE_ARTWORK);
                   row.style.removeProperty('--wsr-url');
+                  if (written.get(row) === pendingSignature) written.delete(row);
+                  retryLater();
                   return;
                 }
                 row.style.setProperty('--wsr-url', `url("${url}")`);
@@ -661,6 +717,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
 
           return () => {
             if (frame !== 0) cancelAnimationFrame(frame);
+            if (retryTimer !== 0) clearTimeout(retryTimer);
             observer.disconnect();
             stopSessions();
             stopWorkspaces();
@@ -669,8 +726,8 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
               row.removeAttribute(WORKSPACE_ARTWORK);
               row.style.removeProperty('--wsr-url');
             }
-            for (const pending of iconCache.values()) {
-              pending.then((url) => { if (url !== null) URL.revokeObjectURL(url); }).catch(() => {});
+            for (const entry of iconCache.values()) {
+              entry.promise.then((url) => { if (url !== null) URL.revokeObjectURL(url); }).catch(() => {});
             }
           };
         }, 'project-icons: project icon (pseudo-element)');

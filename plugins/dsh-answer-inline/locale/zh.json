@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "问答内联显示",
+    "description": "把用户对 AI 提问的回答以内联正文段落的形式显示在 AI 回复一侧，而不是单独的用户消息气泡。",
+    "detail": "docs/DETAIL.md"
+  }
+}

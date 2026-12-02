@@ -1,0 +1,4 @@
+- insert:
+    - id: project-runner
+      name: '@local/dsh-project-runner'
+      config: {}

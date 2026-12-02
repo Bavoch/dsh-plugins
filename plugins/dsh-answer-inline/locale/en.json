@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Inline question answer",
+    "description": "Shows the user's reply to an AI question as inline assistant-side text instead of a separate user bubble.",
+    "detail": "docs/DETAIL.md"
+  }
+}

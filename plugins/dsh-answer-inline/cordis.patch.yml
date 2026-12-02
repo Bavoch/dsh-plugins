@@ -1,0 +1,3 @@
+- insert:
+    - id: answer-inline
+      name: '@local/dsh-answer-inline'

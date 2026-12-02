@@ -10,20 +10,40 @@ window.__ModuleLoader__.load({
     const MESSAGE_SELECTOR = `[data-chat-flow-kind="user"][data-chat-turn], ${TRANSCRIPT_ECHO}`;
     const TURN_ROW = '[data-chat-flow-kind], [data-chat-group-key], [data-submission-echo], [data-pending-steering], [data-chat-running]';
     const WORK_SUMMARY_ROW = '[data-chat-flow-kind="turn-process"]:not(:has([data-dsh-execution-inspect])), [data-step-process]';
+    const AGENT_CONTINUATION_SOURCES = new Set(['agent-message', 'team-message', 'subagent-settled']);
     const TITLE_INSET = 8;
     const IMAGE_ATTACHMENTS = '[data-message-attachments]';
     const TITLE_LAYOUT = '[data-dsh-task-title-layout]';
     const TITLE_BODY = '[data-dsh-task-title-body]';
-    const TITLE_TRAILING = ':is([data-clock=start], [data-dsh-task-metadata])';
+    const TITLE_ACTIONS = '[data-clock=start]';
+    const TITLE_ELAPSED = '[data-dsh-task-elapsed]';
+    const TITLE_LEADING = `:not(${TITLE_BODY}, ${TITLE_ACTIONS}, ${TITLE_ELAPSED}, [data-dsh-task-metadata])`;
     const IMAGE_LAYOUT = `${TITLE_LAYOUT}:has(> ${TITLE_BODY} > [data-message-attachments])`;
-    const IMAGE_TEXT_LAYOUT = `${IMAGE_LAYOUT}:has(> ${TITLE_BODY} > [data-message-bubble])`;
-    const TITLE_WITH_ACTIONS = '[data-dsh-user-title]:is(:hover:not(:has([data-message-attachments]:hover)), :has([data-clock=start] :focus-visible))';
+    const HAS_TITLE_TEXT = `:has(> ${TITLE_BODY} > [data-message-bubble])`;
+    const TEXT_LAYOUT = `${TITLE_LAYOUT}${HAS_TITLE_TEXT}`;
+    const IMAGE_TEXT_LAYOUT = `${IMAGE_LAYOUT}${HAS_TITLE_TEXT}`;
+    const TITLE_WITH_ACTIONS = `[data-dsh-user-title]:is(:hover:not(:has([data-message-attachments]:hover, ${TITLE_ELAPSED}:hover)), :has(${TITLE_ACTIONS} :focus-visible))`;
     const ACTIVE_TITLE_LAYOUT = `:is(${TITLE_WITH_ACTIONS}${TITLE_LAYOUT}, ${TITLE_WITH_ACTIONS} ${TITLE_LAYOUT})`;
-    const CSS_STATUS = 'dsh-sp-title-status';
     const CSS_TIME = 'dsh-sp-title-time';
+    const MAIN_SCROLL = '[data-slot="main.conversation"] [data-conversation-scroll]';
+    const CHAT_COLUMN = '[data-chat-flow]:not([data-step-process-content])';
     const STYLESHEET = `
+/* Keep the native transcript gutter and share the composer's width cap. */
+${MAIN_SCROLL} ${CHAT_COLUMN} { max-width: var(--dsh-composer-card-max-width); }
+${MAIN_SCROLL} :is([data-dsh-execution-update], [data-dsh-turn-todos], [data-text-interaction-source] > :is(p, ul, ol, blockquote)) {
+  max-inline-size: none !important;
+}
+[data-dsh-composer-aligned-header] {
+  padding-left: var(--dsh-composer-left-inset);
+  padding-right: var(--dsh-composer-right-inset);
+}
+[data-dsh-composer-aligned-header] [data-conversation-header-corner] { margin-right: 0; }
+${MAIN_SCROLL} [data-dsh-user-title] {
+  width: min(var(--dsh-chat-content-width), 100%) !important;
+}
+
 /* 标题已显示任务状态与用时；只隐藏重复提示，保留节点供实时计时读取。 */
-[data-conversation-scroll] [data-chat-running] { display: none !important; }
+[data-conversation-scroll]:not([data-dsh-show-continuation-status]) [data-chat-running] { display: none !important; }
 [data-dsh-turn-viewport] {
   box-sizing: border-box;
   min-block-size: 0;
@@ -94,8 +114,8 @@ window.__ModuleLoader__.load({
   text-decoration: underline;
 }
 [data-dsh-user-title] {
-  --dsh-task-title-padding: 16px;
-  --dsh-task-title-radius: 14px;
+  --dsh-task-title-padding: 12px;
+  --dsh-task-title-radius: 20px;
   position: relative !important; top: auto; z-index: 0; flex: none;
   width: var(--dsh-user-title-width) !important; max-width: none !important;
   align-self: center; box-sizing: border-box; margin-block: 8px 4px !important;
@@ -106,48 +126,75 @@ window.__ModuleLoader__.load({
 [data-dsh-task-pinned]:not(:has(${TITLE_BODY} > [data-message-attachments])) {
   translate: var(--dsh-task-title-translate);
 }
-[data-dsh-user-title]:not(:has(${TITLE_BODY} > [data-message-attachments])) {
-  padding: 10px var(--dsh-task-title-padding);
-}
-[data-dsh-user-title]:not(:has(${TITLE_BODY} > [data-message-attachments])),
-${IMAGE_TEXT_LAYOUT}::before {
-  background-color: var(--dsw-alias-card-fill);
-  border-radius: var(--dsh-task-title-radius);
-}
 ${TITLE_LAYOUT} {
+  position: relative;
   display: grid;
-  grid-template: "before text trailing" / auto minmax(0, 1fr) auto;
+  grid-template:
+    "before before before" auto
+    ". text ." auto
+    "elapsed elapsed elapsed" auto
+    / var(--dsh-task-title-padding) minmax(0, 1fr) var(--dsh-task-title-padding);
   align-items: center;
   width: 100%;
 }
-${TITLE_LAYOUT} > :not(${TITLE_BODY}, ${TITLE_TRAILING}) { grid-area: before; margin-inline-end: 8px; }
-${TITLE_BODY} { grid-area: text; min-width: 0; max-width: none !important; margin-inline-end: 8px; }
-${TITLE_LAYOUT} > ${TITLE_TRAILING} { grid-area: trailing; justify-self: end; align-self: center; }
-[data-dsh-user-title] [data-message-bubble] {
-  display: block; background: none !important; border: 0 !important; border-radius: 0 !important;
-  padding: 0 !important; width: 100% !important; max-width: none !important;
-  text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  max-height: 24px; line-height: 24px;
+${TITLE_LAYOUT} > ${TITLE_LEADING} { grid-area: before; }
+${TITLE_BODY} { grid-area: text; min-width: 0; max-width: none !important; }
+${TITLE_LAYOUT} > ${TITLE_ELAPSED} { grid-area: elapsed; justify-self: end; }
+${TITLE_ELAPSED}:empty { display: none; }
+${TEXT_LAYOUT}::before {
+  content: '';
+  grid-area: text-start / 1 / text-end / -1;
+  align-self: stretch;
+  background-color: var(--dsw-alias-card-fill);
+  border-radius: var(--dsh-task-title-radius);
+  pointer-events: none;
 }
-${TITLE_LAYOUT} > [data-clock=start] {
+${TEXT_LAYOUT}:not(${IMAGE_LAYOUT}) > ${TITLE_BODY},
+${IMAGE_TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] {
+  position: relative;
+  margin-block: var(--dsh-task-title-padding);
+}
+[data-dsh-user-title] [data-message-bubble] {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  background: none !important; border: 0 !important; border-radius: 0 !important;
+  padding: 0 !important; width: 100% !important; max-width: none !important;
+  text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden;
+  line-height: 24px;
+}
+[data-dsh-task-title-preview] {
+  position: fixed; inset: auto; margin: 0; box-sizing: border-box;
+  padding: 10px 12px; border: 1px solid var(--dsw-alias-label-tertiary); border-radius: 12px;
+  background: var(--dsw-alias-card-fill); color: var(--dsw-alias-label-primary);
+  font-size: 14px; line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere;
+  overflow: auto; overscroll-behavior: contain;
+}
+${TITLE_LAYOUT} > ${TITLE_ACTIONS} {
+  grid-area: text;
+  justify-self: end;
+  align-self: center;
   margin: 0 !important;
   opacity: 0 !important;
   pointer-events: none;
   transition: none !important;
 }
-[data-dsh-user-title] [data-clock=start] > span { display: none; }
-${ACTIVE_TITLE_LAYOUT} > [data-clock=start] { opacity: 1 !important; pointer-events: auto; }
-${ACTIVE_TITLE_LAYOUT} > [data-dsh-task-metadata] { opacity: 0; pointer-events: none; }
-[data-dsh-task-metadata] { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: none; font-size: 12px; min-inline-size: 5em; }
-.${CSS_STATUS} { display: inline-grid; place-items: center; inline-size: 14px; block-size: 16px; flex: none; color: var(--dsw-alias-label-secondary); }
-.${CSS_TIME} { color: var(--dsw-alias-label-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+${TEXT_LAYOUT} > ${TITLE_ACTIONS} {
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 2;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-card-fill);
+}
+[data-dsh-user-title] ${TITLE_ACTIONS} > span { display: none; }
+${ACTIVE_TITLE_LAYOUT} > ${TITLE_ACTIONS} { opacity: 1 !important; pointer-events: auto; }
+[data-dsh-task-metadata] { display: contents; }
+.${CSS_TIME} {
+  display: block; margin-block-start: 3px; padding-inline: 4px;
+  color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 16px;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+[data-dsh-task-pinned] .${CSS_TIME} { background-color: var(--dsw-alias-card-fill); border-radius: 4px; }
 .dsh-sp-status-announcement { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.dsh-sp-state-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
-.${CSS_STATUS}[data-tone=active] { color: var(--dsw-alias-label-deep-diving, #3159b5); }
-.${CSS_STATUS}[data-tone=attention] { color: color-mix(in srgb, #d79a13 65%, var(--dsw-alias-label-primary, #0f1115)); }
-.${CSS_STATUS}[data-tone=error] { color: var(--dsw-alias-state-error-primary, #c92d39); }
-@media (max-width: 640px) { [data-dsh-user-title] { --dsh-task-title-padding: 12px; --dsh-task-title-radius: 12px; } }
-@media (forced-colors: active) { .${CSS_STATUS} { color: CanvasText; } .dsh-sp-state-dot { forced-color-adjust: none; background: CanvasText; } }
+@media (max-width: 640px) { [data-dsh-user-title] { --dsh-task-title-padding: 8px; --dsh-task-title-radius: 16px; } }
 /* 排队消息面板盖住输入框：面板与卡片同处 composer 区，面板自己建了 isolation 上下文
    并用伪元素画背景，只改它模块内的 z-index 压不到卡片这一层。这里反过来给卡片建立
    层级、把面板压下去：面板仍在普通流内，只是不会再浮到输入框上面。 */
@@ -199,36 +246,35 @@ ${ACTIVE_TITLE_LAYOUT} > [data-dsh-task-metadata] { opacity: 0; pointer-events: 
    文字行单独绘制卡片，图片行与卡片外沿对齐。 */
 ${IMAGE_LAYOUT} {
   grid-template:
-    "before before" auto
-    "text trailing" auto
-    "attachments attachments" auto
-    "references references" auto
-    / minmax(0, 1fr) auto;
-  column-gap: 8px;
+    "before before before" auto
+    ". text ." auto
+    "elapsed elapsed elapsed" auto
+    "attachments attachments attachments" auto
+    "references references references" auto
+    / var(--dsh-task-title-padding) minmax(0, 1fr) var(--dsh-task-title-padding);
+}
+${IMAGE_LAYOUT}:not(${IMAGE_TEXT_LAYOUT}) {
+  grid-template-areas:
+    "before before before"
+    ". text ."
+    "attachments attachments attachments"
+    "references references references"
+    "elapsed elapsed elapsed";
 }
 ${IMAGE_LAYOUT} > ${TITLE_BODY} { display: contents; }
-${IMAGE_LAYOUT} > :not(${TITLE_BODY}, ${TITLE_TRAILING}) { margin-inline-end: 0; }
 ${IMAGE_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] {
   grid-area: text;
   min-width: 0;
   width: auto !important;
-  margin-inline-start: var(--dsh-task-title-padding);
 }
-${IMAGE_LAYOUT} > ${TITLE_TRAILING} { margin-inline-end: var(--dsh-task-title-padding) !important; }
-${IMAGE_TEXT_LAYOUT}::before {
-  content: '';
-  grid-area: text-start / 1 / text-end / -1;
-  align-self: stretch;
-  box-sizing: border-box;
-}
-${IMAGE_TEXT_LAYOUT} > ${TITLE_TRAILING},
-${IMAGE_TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] { margin-block: 10px !important; }
 ${IMAGE_TEXT_LAYOUT}::before,
-${IMAGE_TEXT_LAYOUT} > ${TITLE_TRAILING},
+${IMAGE_TEXT_LAYOUT} > :is(${TITLE_ACTIONS}, ${TITLE_ELAPSED}),
 ${IMAGE_TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] {
   translate: var(--dsh-task-title-translate, none);
-  z-index: 1;
 }
+${IMAGE_TEXT_LAYOUT}::before,
+${IMAGE_TEXT_LAYOUT} > ${TITLE_ELAPSED},
+${IMAGE_TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] { z-index: 1; }
 ${IMAGE_LAYOUT} > ${TITLE_BODY} > [data-message-attachments] {
   grid-area: attachments;
   min-width: 0;
@@ -239,7 +285,7 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
   margin-block-start: 8px;
 }
 `;
-    function collectTurnPages(column) {
+    function collectTurnPages(column, nodes, timeline) {
       const seat = column.querySelector(':scope > [data-slot="conversation.chat.flow"]') ?? column;
       const pages = new Map();
       const leading = [];
@@ -262,15 +308,29 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
         }
         (page?.rows ?? leading).push(row);
       }
-      return [...pages.values()];
+      const result = [];
+      for (const page of pages.values()) {
+        const previous = result.at(-1);
+        const triggers = page.rows.filter(row => row.dataset.chatFlowKind === 'turn-trigger');
+        // Agent coordination messages can wake a new runtime turn within the same task.
+        const followsAgentMessage = triggers.length > 0 && triggers.every(row => {
+          const node = nodes.get(row.dataset.chatNodeKey ?? '');
+          return node?.kind === 'turn-trigger' && AGENT_CONTINUATION_SOURCES.has(node.data.source?.kind);
+        });
+        const hasInput = page.rows.some(row => row.matches(MESSAGE_SELECTOR)
+          || (row.dataset.chatFlowKind === 'steering' && nodes.get(row.dataset.chatNodeKey ?? '')?.groupTree === 'exchange'));
+        // The opening process and system prompt can arrive before the message that started the turn.
+        const awaitingInput = timeline.turns.get(Number(page.key))?.status === 'open'
+          && page.rows.every(row => row.matches('[data-chat-flow-kind="turn-process"], [data-chat-flow-kind="system-prompt"], [data-chat-running]'));
+        if (previous && !hasInput && (followsAgentMessage || awaitingInput)) {
+          (previous.continuationKeys ??= []).push(page.key);
+          for (const row of page.rows) previous.rows.push(row);
+        } else {
+          result.push(page);
+        }
+      }
+      return result;
     }
-
-    const PHASE_TONES = {
-      preparing: 'active', running: 'active',
-      approval: 'attention', question: 'attention', review: 'attention', stopping: 'attention',
-      settling: 'neutral', stopped: 'neutral', interrupted: 'attention',
-      failed: 'error', limited: 'attention', blocked: 'attention', ended: 'neutral', unknown: 'neutral',
-    };
 
     const phaseOf = ({ turn, newest, session, pending, stopping, preparing }) => {
       const reason = turn?.end?.data?.reason?.kind;
@@ -302,6 +362,7 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
 
     function NativeTitles({ useChat, useSession, useSessionStatus, sessionId, t }) {
       const timeline = useChat(snapshot => snapshot.timeline);
+      const nodes = useChat(snapshot => snapshot.nodes);
       const session = useSession(snapshot => snapshot);
       const pending = useSessionStatus?.(map => map.get(sessionId)?.pendingInteraction?.kind);
       const [source, setSource] = React.useState(null);
@@ -313,6 +374,7 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
       const heldClock = React.useRef(undefined);
       const syncRef = React.useRef(null);
       const timelineRef = React.useRef(timeline);
+      const nodesRef = React.useRef(nodes);
       if (clock !== undefined) heldClock.current = clock;
       React.useEffect(() => { stoppingRef.current = false; setStopping(false); heldClock.current = undefined; }, [sessionId, newest]);
       React.useEffect(() => { if (!session.running || session.promptError?.op === 'stop') { stoppingRef.current = false; setStopping(false); } }, [session.running, session.promptError]);
@@ -323,6 +385,36 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
         scroller.setAttribute('data-dsh-native-task-titles', '');
         const records = new Map();
         const composer = scroller.querySelector('[data-composer-seat]');
+         const main = scroller.matches(MAIN_SCROLL) ? scroller.closest('[data-conversation-content]')?.parentElement : null;
+         const header = main?.querySelector(':scope > header:has(> [data-conversation-header-leading])');
+         let alignedCard = null;
+         const syncHeader = () => {
+           if (!header || !alignedCard) return;
+           const card = alignedCard.getBoundingClientRect();
+           const bounds = header.getBoundingClientRect();
+           if (!card.width || !bounds.width) {
+             header.removeAttribute('data-dsh-composer-aligned-header');
+             return;
+           }
+           header.style.setProperty('--dsh-composer-left-inset', `${Math.max(0, card.left - bounds.left)}px`);
+           header.style.setProperty('--dsh-composer-right-inset', `${Math.max(0, bounds.right - card.right)}px`);
+           header.setAttribute('data-dsh-composer-aligned-header', '');
+         };
+         const headerResize = header ? new ResizeObserver(syncHeader) : null;
+         if (headerResize) headerResize.observe(scroller);
+         const bindHeaderCard = () => {
+           if (!headerResize) return;
+           const next = composer?.querySelector('[data-composer-card]') ?? null;
+           if (next === alignedCard) return;
+           if (alignedCard) headerResize.unobserve(alignedCard);
+           alignedCard = next;
+           if (next) {
+             headerResize.observe(next);
+             syncHeader();
+           } else {
+             header.removeAttribute('data-dsh-composer-aligned-header');
+           }
+         };
         let view;
         let pages = [];
         let hidden = new Set();
@@ -335,6 +427,39 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
         let pinned = null;
         let pinnedOffset = 0;
         let titleSignature = '', nextRecordId = 0;
+        let preview, previewAnchor;
+        const closePreview = () => {
+          previewAnchor = undefined;
+          preview?.hidePopover();
+        };
+        const showPreview = (bubble, text) => {
+          if (!text || typeof bubble.showPopover !== 'function') return;
+          if (!preview) {
+            preview = document.createElement('div');
+            preview.dataset.dshTaskTitlePreview = '';
+            preview.setAttribute('popover', 'manual');
+            preview.addEventListener('pointerleave', event => {
+              if (!previewAnchor?.contains(event.relatedTarget)) closePreview();
+            });
+            document.body.append(preview);
+          }
+          const bounds = bubble.getBoundingClientRect();
+          const { clientWidth, clientHeight } = document.documentElement;
+          const left = Math.max(8, bounds.left);
+          const below = clientHeight - bounds.bottom - 8;
+          const above = bounds.top - 8;
+          const openBelow = below >= above;
+          previewAnchor = bubble;
+          preview.textContent = text;
+          Object.assign(preview.style, {
+            left: `${left}px`, width: `${Math.min(Math.max(bounds.width, 280), clientWidth - left - 8)}px`,
+            top: openBelow ? `${bounds.bottom}px` : 'auto',
+            bottom: openBelow ? 'auto' : `${clientHeight - bounds.top}px`,
+            maxHeight: `${Math.max(0, openBelow ? below : above)}px`,
+          });
+          preview.showPopover();
+          preview.scrollTop = 0;
+        };
         const setPinnedTitle = (record, offset) => {
           if (pinned === record && pinnedOffset === offset) return;
           if (pinned && pinned !== record) {
@@ -351,10 +476,10 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
         const titleTop = record => {
           // Compare each title's original position in the transcript.
           const offset = record === pinned ? pinnedOffset : 0;
-          if (record.bubble && record.layout.matches(IMAGE_TEXT_LAYOUT)) {
-            const text = record.bubble.getBoundingClientRect();
-            const height = parseFloat(getComputedStyle(record.layout, '::before').height);
-            return text.top + (text.height - height) / 2 - offset;
+          if (record.bubble) {
+            const content = record.layout.matches(IMAGE_TEXT_LAYOUT) ? record.bubble : record.body;
+            const inset = parseFloat(getComputedStyle(record.flow).getPropertyValue('--dsh-task-title-padding'));
+            return content.getBoundingClientRect().top - inset - offset;
           }
           return record.flow.getBoundingClientRect().top - offset;
         };
@@ -370,6 +495,7 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           else setPinnedTitle(null, 0);
         };
         const restore = record => {
+          if (record.bubble && record.bubble === previewAnchor) closePreview();
           if (record === pinned) setPinnedTitle(null, 0);
           record.flow.removeAttribute('data-dsh-user-title');
           record.body.removeAttribute('data-dsh-task-title-body');
@@ -377,6 +503,7 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           if (record.title === null) record.bubble?.removeAttribute('title');
           else record.bubble?.setAttribute('title', record.title);
           record.host.remove();
+          record.elapsedHost.remove();
         };
         const updateHiddenRows = next => {
           for (const row of hidden) if (!next.has(row)) row.removeAttribute('data-dsh-turn-hidden');
@@ -457,7 +584,12 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           }
           if (navigate(delta < 0 ? -1 : 1)) event.preventDefault();
         };
+        const onViewportScroll = () => {
+          if (previewAnchor) closePreview();
+          syncPinnedTitle();
+        };
         const detachView = () => {
+          scroller.removeAttribute('data-dsh-show-continuation-status');
           setPinnedTitle(null, 0);
           updateHiddenRows(new Set());
           for (const record of records.values()) restore(record);
@@ -465,7 +597,7 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           if (!view) return;
           const { column, viewport, root, frame } = view;
           cancelPageTransition();
-          viewport.removeEventListener('scroll', syncPinnedTitle);
+          viewport.removeEventListener('scroll', onViewportScroll);
           viewport.removeEventListener('wheel', flipAtEdge);
           viewport.removeAttribute('data-dsh-turn-viewport');
           viewport.style.removeProperty('--dsh-turn-viewport-height');
@@ -484,7 +616,7 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           const frame = root?.parentElement;
           if (!frame) return;
           view = { column, viewport, root, frame };
-          viewport.addEventListener('scroll', syncPinnedTitle, { passive: true });
+          viewport.addEventListener('scroll', onViewportScroll, { passive: true });
           viewport.addEventListener('wheel', flipAtEdge, { passive: false });
           resize.observe(column);
         };
@@ -498,18 +630,36 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
             const bubble = flow.querySelector('[data-message-bubble]');
             const body = (bubble ?? flow.querySelector(IMAGE_ATTACHMENTS))?.parentElement;
             const current = records.get(flow);
-            if (current && current.body === body && current.bubble === bubble && current.host.isConnected) continue;
-            if (current) { restore(current); records.delete(flow); }
+            const unchanged = current && current.body === body && current.bubble === bubble
+              && current.host.parentElement === body?.parentElement
+              && current.elapsedHost.parentElement === body?.parentElement;
+            if (current && !unchanged) { restore(current); records.delete(flow); }
             if (!body?.parentElement) continue;
+            const title = unchanged ? current.title : (bubble?.getAttribute('title') ?? null);
+            const node = nodesRef.current.get(flow.dataset.chatNodeKey ?? '');
+            const original = node?.kind === 'user' ? node.data.content
+              .filter(block => block.type === 'text' && typeof block.text === 'string')
+              .map(block => block.text).join('') : undefined;
+            const text = original || bubble?.textContent || '';
+            if (bubble) {
+              const tooltip = typeof bubble.showPopover === 'function' ? '' : text;
+              if (bubble.getAttribute('title') !== tooltip) bubble.title = tooltip;
+            }
+            if (unchanged) {
+              current.text = text;
+              if (previewAnchor === bubble && preview.textContent !== text) preview.textContent = text;
+              continue;
+            }
             const layout = body.parentElement;
-            const host = document.createElement('span'); host.dataset.dshTaskMetadata = '';
-            layout.append(host);
-            const title = bubble?.getAttribute('title') ?? null;
-            if (bubble) bubble.setAttribute('title', bubble.textContent ?? '');
+            const host = document.createElement('span');
+            host.dataset.dshTaskMetadata = '';
+            const elapsedHost = document.createElement('span');
+            elapsedHost.dataset.dshTaskElapsed = '';
+            layout.append(host, elapsedHost);
             flow.setAttribute('data-dsh-user-title', '');
             body.setAttribute('data-dsh-task-title-body', '');
             layout.setAttribute('data-dsh-task-title-layout', '');
-            records.set(flow, { flow, bubble, body, layout, host, title, turn: flow.hasAttribute('data-submission-echo') ? null : Number(flow.dataset.chatTurn), key: ++nextRecordId });
+            records.set(flow, { flow, bubble, body, layout, host, elapsedHost, title, text, turn: flow.hasAttribute('data-submission-echo') ? null : Number(flow.dataset.chatTurn), key: ++nextRecordId });
           }
           titleRows = rows.map(row => records.get(row)).filter(Boolean);
           const signature = titleRows.map(record => record.key).join('|');
@@ -518,20 +668,21 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           setTargets(titleRows);
         };
         const sync = () => {
-          const column = scroller.querySelector('[data-chat-flow]');
+          bindHeaderCard();
+          const column = scroller.querySelector(CHAT_COLUMN);
           if (column !== (view?.column ?? null)) bindView(column);
           if (!view) {
             syncTitles([]);
             return;
           }
-          pages = collectTurnPages(column);
+          pages = collectTurnPages(column, nodesRef.current, timelineRef.current);
           const latest = pages.at(-1);
           const previousLatest = latestKey;
           latestKey = latest?.key ?? null;
           const newEcho = latest?.echo && latest.echo !== latestEcho;
           latestEcho = latest?.echo ?? null;
-          let index = pages.findIndex(page => page.key === selectedKey);
-          if (index < 0 || newEcho || (selectedKey === previousLatest && latestKey !== previousLatest)) index = pages.length - 1;
+          let index = pages.findIndex(page => page.key === selectedKey || page.continuationKeys?.includes(selectedKey));
+          if (index < 0 || newEcho || (selectedKey === previousLatest && index !== pages.length - 1)) index = pages.length - 1;
           const selected = pages[index];
           if (index > 0 && historyFrom === selected.key) {
             const target = pages[index - 1].key;
@@ -550,15 +701,24 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
 
           const { viewport, root, frame } = view;
           const paging = selected !== undefined;
+          const activeTurn = timelineRef.current.turnOrder.at(-1);
+          scroller.toggleAttribute('data-dsh-show-continuation-status',
+            selected?.continuationKeys?.includes(String(activeTurn)) === true);
           viewport.toggleAttribute('data-dsh-turn-viewport', paging);
           root.toggleAttribute('data-dsh-turn-root', paging);
           frame.toggleAttribute('data-dsh-turn-frame', paging);
           const nextHidden = new Set(pages.flatMap(page => page === selected ? [] : page.rows));
-          const turn = typeof selected?.key === 'string' ? timelineRef.current.turns.get(Number(selected.key)) : undefined;
-          if (turn?.end?.data.reason.kind === 'completed') {
-            for (const row of selected.rows) {
-              if (row.matches(WORK_SUMMARY_ROW)) nextHidden.add(row);
+          for (const row of selected?.rows ?? []) {
+            if (row.dataset.chatFlowKind === 'turn-trigger') {
+              const node = nodesRef.current.get(row.dataset.chatNodeKey ?? '');
+              if (node?.kind === 'turn-trigger' && AGENT_CONTINUATION_SOURCES.has(node.data.source?.kind)) {
+                nextHidden.add(row);
+              }
+              continue;
             }
+            if (!row.matches(WORK_SUMMARY_ROW)) continue;
+            const turn = timelineRef.current.turns.get(Number(row.dataset.chatTurn ?? selected.key));
+            if (turn?.end?.data.reason.kind === 'completed') nextHidden.add(row);
           }
           if (history && index > 0) nextHidden.add(history);
           updateHiddenRows(nextHidden);
@@ -599,23 +759,55 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
             stoppingRef.current = true; setStopping(true);
           }
         };
+        const enterTitle = event => {
+          if (event.pointerType === 'touch' || !(event.target instanceof Element)) return;
+          const bubble = event.target.closest('[data-message-bubble]');
+          if (!bubble || bubble === previewAnchor || bubble.contains(event.relatedTarget)) return;
+          const record = records.get(bubble.closest('[data-dsh-user-title]'));
+          if (record?.bubble === bubble && bubble.scrollHeight > bubble.clientHeight) {
+            showPreview(bubble, record.text);
+          }
+        };
+        const leaveTitle = event => {
+          if (!previewAnchor?.contains(event.target)) return;
+          if (previewAnchor.contains(event.relatedTarget) || preview.contains(event.relatedTarget)) return;
+          closePreview();
+        };
+        const dismissPreview = event => {
+          if (event.key === 'Escape' && previewAnchor) closePreview();
+        };
         scroller.addEventListener('click', stop, true);
+        scroller.addEventListener('pointerover', enterTitle);
+        scroller.addEventListener('pointerout', leaveTitle);
+        document.addEventListener('keydown', dismissPreview);
+        window.addEventListener('resize', closePreview);
         sync();
         return () => {
           syncRef.current = null;
           observer.disconnect(); resize.disconnect();
-          scroller.removeEventListener('click', stop, true); scroller.removeAttribute('data-dsh-native-task-titles');
+          headerResize?.disconnect();
+          header?.removeAttribute('data-dsh-composer-aligned-header');
+          header?.style.removeProperty('--dsh-composer-left-inset');
+          header?.style.removeProperty('--dsh-composer-right-inset');
+          scroller.removeEventListener('click', stop, true);
+          scroller.removeEventListener('pointerover', enterTitle);
+          scroller.removeEventListener('pointerout', leaveTitle);
+          document.removeEventListener('keydown', dismissPreview);
+          window.removeEventListener('resize', closePreview);
+          scroller.removeAttribute('data-dsh-native-task-titles');
           detachView();
+          preview?.remove();
         };
       }, [source, sessionId]);
       React.useLayoutEffect(() => {
         timelineRef.current = timeline;
+        nodesRef.current = nodes;
         syncRef.current?.();
-      }, [timeline, session.pendingSubmissions, session.hasMore, session.loadingOlder, session.historyLoadStatus]);
+      }, [timeline, nodes, session.pendingSubmissions, session.hasMore, session.loadingOlder, session.historyLoadStatus]);
 
       return h(React.Fragment, null,
         h('span', { ref: setSource, style: { display: 'none' }, 'aria-hidden': 'true' }),
-        ...targets.map(record => {
+        ...targets.flatMap(record => {
           const echo = record.turn === null;
           const turn = timeline.turns.get(record.turn), latest = record.turn === newest;
           const phase = echo ? 'preparing' : phaseOf({ turn, newest: latest, session, pending: latest ? pending : undefined, stopping: latest && stopping, preparing: false });
@@ -623,11 +815,13 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           const elapsed = echo ? undefined : Number.isFinite(start) && Number.isFinite(end) ? duration(end - start, t)
             : latest ? (clock ?? (stopping ? heldClock.current : undefined)) : undefined;
           const label = t(`state.${phase}`);
-          return createPortal(h(React.Fragment, null,
-            h('span', { className: 'dsh-sp-status-announcement', 'data-phase': phase, role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' }, label),
-            phase !== 'completed' && h('span', { className: CSS_STATUS, 'data-tone': PHASE_TONES[phase], title: label, 'aria-hidden': 'true' },
-              h('span', { className: 'dsh-sp-state-dot' })),
-            elapsed !== undefined && h('span', { className: CSS_TIME }, elapsed)), record.host, record.key);
+          return [
+            createPortal(h('span', {
+              className: 'dsh-sp-status-announcement', 'data-phase': phase,
+              role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true',
+            }, label), record.host, `${record.key}-status`),
+            elapsed !== undefined && createPortal(h('span', { className: CSS_TIME }, elapsed), record.elapsedHost, `${record.key}-elapsed`),
+          ];
         }));
     }
 

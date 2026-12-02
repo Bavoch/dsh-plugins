@@ -17,6 +17,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { findProjectIcon } from './icon-finder.js';
+import { icoToPng } from './ico.js';
 
 /** Cordis plugin name, matching the package name in the profile patch. */
 const name = '@local/dsh-project-icons';
@@ -40,7 +41,33 @@ const MIME = {
   '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
 };
+
+/**
+ * Read an icon file into the exact bytes + content type to serve.
+ *
+ * Chromium's CSS/XHR handling of `.ico` is unreliable, so an ICO is converted
+ * to PNG in-process and served as `image/png`; if the conversion fails, the raw
+ * ICO bytes are served instead (many browsers still decode them).
+ * @param projectPath - registered Workspace directory.
+ * @param iconPath - project-relative path the finder accepted.
+ * @returns `{ body, type }` for the response.
+ */
+async function readIcon(projectPath, iconPath) {
+  const absolute = path.join(projectPath, iconPath);
+  const body = await fs.readFile(absolute);
+  const ext = path.extname(iconPath).toLowerCase();
+  if (ext === '.ico') {
+    try {
+      const png = icoToPng(body);
+      if (png !== null) return { body: png, type: 'image/png' };
+    } catch {
+      // Fall through and serve the raw ICO.
+    }
+  }
+  return { body, type: MIME[ext] ?? 'application/octet-stream' };
+}
 
 /**
  * Resolve the requested project directory to a Workspace the Host knows.
@@ -107,11 +134,11 @@ function apply(ctx) {
       const iconPath = await locate(projectPath);
       if (iconPath === null) return new Response(null, { status: 404 });
 
-      const body = await fs.readFile(path.join(projectPath, iconPath));
+      const { body, type } = await readIcon(projectPath, iconPath);
       return new Response(request.method === 'HEAD' ? null : body, {
         status: 200,
         headers: {
-          'content-type': MIME[path.extname(iconPath).toLowerCase()] ?? 'application/octet-stream',
+          'content-type': type,
           'content-length': String(body.byteLength),
           'cache-control': 'private, max-age=60',
           'x-content-type-options': 'nosniff',
