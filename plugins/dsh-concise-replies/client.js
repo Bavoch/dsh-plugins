@@ -41,6 +41,24 @@ window.__ModuleLoader__.load({
           cx: 8, cy: 8, r: 6, stroke: 'currentColor', 'stroke-width': 1.5, 'fill': 'none',
         }));
     }
+    /**
+     * The marker that opens the waiting card: the same speech bubble the
+     * answered-question card uses, so "your turn to answer" reads as the same
+     * family of surfaces. Decorative — the stage label carries the meaning.
+     */
+    function WaitingIcon() {
+      return h('svg', {
+        'data-dsh-waiting-icon': '', width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none',
+        xmlns: SVG_NS, 'aria-hidden': 'true', focusable: 'false',
+        stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      },
+      h('rect', { x: 2.2, y: 3.2, width: 11.6, height: 8.2, rx: 2 }),
+      h('path', { d: 'M5.6 11.4 4 13.4v-2' }),
+      h('circle', { cx: 5.6, cy: 7.3, r: .7, fill: 'currentColor', stroke: 'none' }),
+      h('circle', { cx: 8, cy: 7.3, r: .7, fill: 'currentColor', stroke: 'none' }),
+      h('circle', { cx: 10.4, cy: 7.3, r: .7, fill: 'currentColor', stroke: 'none' }));
+    }
+
     const dismissedNextTasks = new Set();
     const EMPTY_SOURCE = { subscribe: () => () => {}, getSnapshot: () => undefined };
     const ACTIVITY_STAGE = {
@@ -80,7 +98,43 @@ window.__ModuleLoader__.load({
 }
 /* Waiting for the user is not work in progress: the label stays still and takes the warning tone. */
 [data-dsh-execution-stage][data-dsh-stage-waiting] { color: var(--dsw-alias-state-warn-primary); }
+/* The shipped sweep is a narrow 20% band at 45% (dark) / 30% (light) alpha, which
+   reads as almost nothing on a 13px label. Painting the band from the primary label
+   colour and widening it keeps the native motion but makes the pass visible. The
+   inner layers are addressed structurally because the primitive's class names are
+   hashed; if that markup changes, these rules simply stop applying. */
+[data-dsh-execution-stage] {
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-alias-label-primary) 90%, transparent);
+}
+[data-dsh-execution-stage] [data-shimmer] > [inert] > span {
+  -webkit-mask-image: linear-gradient(105deg, transparent 0%, black 34% 66%, transparent 100%);
+  mask-image: linear-gradient(105deg, transparent 0%, black 34% 66%, transparent 100%);
+}
 [data-dsh-execution-live] { min-inline-size: 0; max-inline-size: 100%; }
+/* Waiting is the reader's turn to act, not process output: it takes the same
+   bordered card as an answered question, its icon in the warning tone. */
+[data-dsh-waiting-card] {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  flex-basis: 100%;
+  min-inline-size: 0;
+  max-inline-size: 76ch;
+  box-sizing: border-box;
+  padding: 11px 13px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+[data-dsh-waiting-card] [data-dsh-waiting-icon] {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  margin-block-start: 4px;
+  color: var(--dsw-alias-state-warn-primary);
+}
+[data-dsh-waiting-card] [data-dsh-waiting-body] { flex: 1; min-inline-size: 0; }
+[data-dsh-waiting-card] [data-dsh-execution-update] { margin-block-end: 0; }
 [data-dsh-execution-update] {
   margin: 0;
   max-inline-size: 76ch;
@@ -343,13 +397,22 @@ window.__ModuleLoader__.load({
       const waiting = visiblePhase === 'approval' || visiblePhase === 'question' || visiblePhase === 'review';
       // The stage label carries the animation itself: the native shimmer sweep
       // replaces the running spinner, so no separate loading glyph competes with it.
-      const detail = h('div', { role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-live': '' },
+      const live = h(React.Fragment, null,
         h('span', {
           'data-dsh-execution-stage': visiblePhase,
           'data-dsh-stage-waiting': waiting ? '' : undefined,
         },
         h(TextShimmer, { active: !waiting }, t('stage.' + visiblePhase))),
         update && h('p', { 'data-dsh-execution-update': '' }, update));
+      // A waiting Turn asks the reader to act, so it takes the bordered card and
+      // bubble icon of the answered-question surface instead of a process row.
+      const detail = waiting
+        ? h('div', {
+          'data-dsh-waiting-card': '', role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-live': '',
+        },
+        h(WaitingIcon),
+        h('div', { 'data-dsh-waiting-body': '' }, live))
+        : h('div', { role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-live': '' }, live);
       return h(React.Fragment, null,
         todos && h(TodoChecklist, { todos, active, detail, t }),
         !active && detail);

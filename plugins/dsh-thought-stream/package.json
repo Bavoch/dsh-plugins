@@ -1,0 +1,33 @@
+{
+  "name": "@local/dsh-thought-stream",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "dsh": "0.2.2-rc.5" },
+  "description": "把思考过程放进限定高度的自动滚动区域，新内容从底部进入，旧内容从顶部渐隐滚出。",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs/DETAIL.md"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-chat", "@deepseek-ai/dsh-client-ui-conversation"]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

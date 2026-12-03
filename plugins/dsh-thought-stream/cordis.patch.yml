@@ -1,0 +1,3 @@
+- insert:
+    - id: thought-stream
+      name: '@local/dsh-thought-stream'

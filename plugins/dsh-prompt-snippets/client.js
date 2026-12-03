@@ -60,11 +60,12 @@ window.__ModuleLoader__.load({
       .dps-editor input, .dps-editor textarea, .dps-editor select { width: 100%; min-width: 0; }
       .dps-editor textarea { resize: vertical; min-height: 5rem; white-space: pre-wrap; }
       .dps-editor button:enabled { cursor: pointer; }
-      .dps-editor button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
+      .dps-editor button:enabled:hover { background: var(--dsw-alias-bg-layer-2); }
       .dps-editor button:disabled { opacity: .5; }
       .dps-editor :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
       .dps-editor-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-      .dps-editor-actions .dps-editor-delete { margin-inline-end: auto; }
+      .dps-editor-actions .dps-editor-delete { margin-inline-end: auto; color: var(--dsw-alias-state-error-primary); }
+      .dps-editor-actions button[type=submit] { border-color: var(--dsw-alias-brand-primary); font-weight: 600; }
     `;
 
     function SnippetEditor({ close, t }) {
@@ -73,7 +74,7 @@ window.__ModuleLoader__.load({
         catch { return { rows: [], error: 'readError' }; }
       });
       const [rows, setRows] = React.useState(initial.rows);
-      const [draft, setDraft] = React.useState(initial.rows[0] || blankSnippet);
+      const [draft, setDraft] = React.useState(blankSnippet);
       const [error, setError] = React.useState(initial.error);
       const [notice, setNotice] = React.useState('');
       const dialogRef = React.useRef(null);
@@ -101,7 +102,7 @@ window.__ModuleLoader__.load({
         setDraft(rows.find(row => row.id === id) || blankSnippet);
         setError('');
         setNotice('');
-        titleRef.current.focus();
+        if (!id) titleRef.current.focus();
       }
       function change(field, value) {
         setDraft({ ...draft, [field]: value });
@@ -120,7 +121,7 @@ window.__ModuleLoader__.load({
           (title ? bodyRef : titleRef).current.focus();
           return;
         }
-        if (remove && (!draft.id || !window.confirm(t('confirmDelete')))) return;
+        if (remove && (!draft.id || !window.confirm(`${t('confirmDelete')}\n${original.title}\n${original.body.slice(0, 80)}`))) return;
         let latest;
         try { latest = loadSnippetRecords(); }
         catch { setError('readError'); return; }
@@ -164,7 +165,8 @@ window.__ModuleLoader__.load({
         h('h2', null, t('editorTitle')),
         h('label', null, t('library'), h('select', {
           value: draft.id, disabled: !!initial.error, onChange: event => choose(event.target.value),
-        }, h('option', { value: '' }, t('newSnippet')), rows.map(row => h('option', { key: row.id, value: row.id }, row.title)))),
+        }, h('option', { value: '' }, t('newSnippet')), rows.map(row => h('option', { key: row.id, value: row.id }, `${row.title} · ${row.body.replace(/\s+/g, ' ').trim().slice(0, 40)}`)))),
+        draft.id && h('button', { type: 'button', onClick: () => choose('') }, t('newSnippet')),
         h('label', null, t('titleLabel'), h('input', {
           ref: titleRef, value: draft.title, disabled: !!initial.error, 'aria-invalid': error === 'missingTitle',
           onChange: event => change('title', event.target.value),
@@ -212,14 +214,11 @@ window.__ModuleLoader__.load({
           async candidates(_session, { query }) {
             const needle = query.trim().toLocaleLowerCase();
             const section = t('section');
-            let snippets = [];
-            try { snippets = readSnippets(); } catch { /* The editor reports storage errors. */ }
-            const rows = snippets.map(({ title, body }) => ({
+            const rows = readSnippets().map(({ title, body }) => ({
               name: title, description: body.replace(/\s+/g, ' ').trim().slice(0, 100),
               section, value: body,
             }));
-            rows.push({ name: 'snippets', label: t('manage'), description: t('hint'), section });
-            if (needle === 'snippets') return [rows.pop(), ...rows.filter(row => row.name.toLocaleLowerCase().includes(needle))];
+            rows.unshift({ name: 'snippets', label: t('manage'), description: t('hint'), section });
             return rows.filter(({ name, label }) => [name, label].some(
               text => text?.toLocaleLowerCase().includes(needle),
             ));

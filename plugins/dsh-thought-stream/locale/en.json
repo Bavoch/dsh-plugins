@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Thought stream",
+    "description": "Keeps the reasoning in a bounded scrolling area: new lines enter at the bottom, older lines fade out at the top.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Turn diff badge",
+    "description": "Shows the lines a turn changed at the end of the reply: green additions and red deletions.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "改动行数徽章",
+    "description": "在每轮回复末尾显示本次改动的代码行数：绿色为新增，红色为删除。",
+    "detail": "docs/DETAIL.md"
+  }
+}

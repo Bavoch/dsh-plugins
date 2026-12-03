@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-running-prompt-status",
-  "version": "1.6.9",
+  "version": "1.6.12",
   "private": true,
   "type": "module",
   "engines": { "dsh": "0.2.2-rc.5" },

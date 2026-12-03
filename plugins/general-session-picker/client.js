@@ -62,6 +62,12 @@ window.__ModuleLoader__.load({
     const CLEAR_ATTR = 'data-gsp-clearable';
     /** Set on the chip while the Session sits in the general Workspace. */
     const NO_PROJECT_ATTR = 'data-gsp-no-project';
+    /** Class of the project artwork painted into the chip's glyph slot. */
+    const CHIP_ICON_CLASS = 'dsh-gsp-chip-icon';
+    /** Set on the chip once that artwork has loaded, so CSS can swap the glyph. */
+    const CHIP_ART_ATTR = 'data-gsp-chip-art';
+    /** The project-icon route served by the bundled dsh-project-icons plugin. */
+    const PROJECT_ICON_ROUTE = '/api/project-icon';
 
     /** Browse dialog classes. */
     const CSS_BROWSE = 'dsh-gsp-browse';
@@ -121,6 +127,45 @@ window.__ModuleLoader__.load({
       const element = anchor?.current;
       return element instanceof HTMLElement ? element : undefined;
     };
+
+    /**
+     * Paint the selected project's own artwork into the chip's glyph slot.
+     *
+     * The shipped chip draws a generic folder. When the selected Workspace is a
+     * real project, the icon served by dsh-project-icons replaces that glyph — but
+     * only once it has loaded, so a project without artwork (or a machine without
+     * that plugin) keeps the shipped folder instead of an empty slot.
+     * @param chip - the hero chip element.
+     * @param path - the selected Workspace's directory; undefined restores the glyph.
+     */
+    function paintChipIcon(chip, path) {
+      const existing = chip.querySelector(`.${CHIP_ICON_CLASS}`);
+      if (typeof path !== 'string' || path === '') {
+        chip.removeAttribute(CHIP_ART_ATTR);
+        existing?.remove();
+        return;
+      }
+      let image = existing;
+      if (image === null) {
+        image = document.createElement('img');
+        image.className = CHIP_ICON_CLASS;
+        image.alt = '';
+        image.draggable = false;
+        chip.insertBefore(image, chip.firstChild);
+      }
+      // Until this project's own image loads, the shipped folder glyph stays.
+      chip.removeAttribute(CHIP_ART_ATTR);
+      image.dataset.path = path;
+      image.onload = () => {
+        if (image.dataset.path === path && image.isConnected) chip.setAttribute(CHIP_ART_ATTR, 'true');
+      };
+      image.onerror = () => {
+        if (image.dataset.path !== path) return;
+        chip.removeAttribute(CHIP_ART_ATTR);
+        image.remove();
+      };
+      image.src = `${window.location.origin}${PROJECT_ICON_ROUTE}?path=${encodeURIComponent(path)}`;
+    }
 
     /**
      * Stylesheet. The × is a real, separately clickable node this plugin injects
@@ -194,6 +239,21 @@ window.__ModuleLoader__.load({
   stroke-dasharray: 2 1.5;
   opacity: 0.85;
 }
+/* The chip names the selected project by its own artwork: the image replaces the
+   shipped folder glyph once it loads. Until then — no artwork, a failed request,
+   or the general Workspace — the folder stays, so the slot never blanks. */
+.${CHIP_ICON_CLASS} {
+  flex: none;
+  display: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+[${CHIP_ART_ATTR}="true"] > .${CHIP_ICON_CLASS} { display: block; }
+[${CHIP_ART_ATTR}="true"] > svg:nth-of-type(1) { display: none; }
+/* Hovering a clearable chip swaps the glyph for the ×, so the artwork steps aside. */
+[${CLEAR_ATTR}="true"]:hover > .${CHIP_ICON_CLASS} { display: none; }
 /* Keep the hover affordance legible even while the chip is muted. */
 [${NO_PROJECT_ATTR}="true"]:hover {
   opacity: 0.9;
@@ -365,6 +425,29 @@ window.__ModuleLoader__.load({
         else chip.removeAttribute(NO_PROJECT_ATTR);
         return () => chip.removeAttribute(NO_PROJECT_ATTR);
       }, [anchorRef, inGeneral]);
+
+      /**
+       * Put the selected project's own icon where the shipped folder glyph sits.
+       * The general Workspace is not a project, so it keeps the muted folder and
+       * the 不在项目中工作 label; a project without artwork keeps the plain folder.
+       */
+      const selectedWorkspace = workspaces.find((item) => item.workspaceId === selectedId);
+      const selectedPath = selectedWorkspace ? selectedWorkspace.path : undefined;
+      React.useEffect(() => {
+        let frame = 0;
+        let live = true;
+        const attach = () => {
+          if (!live) return;
+          const chip = chipOf(anchorRef);
+          if (chip === undefined) { frame = requestAnimationFrame(attach); return; }
+          paintChipIcon(chip, inGeneral ? undefined : selectedPath);
+        };
+        attach();
+        return () => {
+          live = false;
+          cancelAnimationFrame(frame);
+        };
+      }, [anchorRef, inGeneral, selectedPath]);
 
       const [labelHost, setLabelHost] = React.useState(null);
       React.useEffect(() => {

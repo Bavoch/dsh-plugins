@@ -2,6 +2,7 @@ window.__ModuleLoader__.load({
   id: '@local/dsh-project-runner',
   factory(require) {
     const React = require('react');
+    const { createPortal } = require('react-dom');
     const h = React.createElement;
     const id = 'project-runner';
     const endpoint = '/api/dsh-project-runner';
@@ -16,14 +17,14 @@ window.__ModuleLoader__.load({
       checkingEnvironment: '检查环境', installingRuntime: '安装 Node.js', preparingManager: '准备包管理器',
       installingDependencies: '安装依赖', installingElectron: '安装 Electron', preparationFailed: '运行环境准备失败',
       idle: '未运行', stopped: '已停止', exited: '已退出', failed: '运行失败',
-      directory: '目录', runCommand: '运行命令', log: '错误输出',
+      directory: '目录', log: '错误输出',
       noCommand: '未识别到运行命令，请检查根目录 package.json 中的 dev、start 或 serve 脚本', missingDirectory: '目录已不存在', unreadableManifest: '无法读取 package.json',
       unsupportedManager: '暂不支持此包管理器', projectRemoved: '项目已移除，请刷新', alreadyRunning: '项目已在运行',
       commandChanged: '运行命令已变更，请刷新后重试', startFailed: '无法启动进程', processFailed: '进程异常退出',
       exitUnknown: '无法确认进程已退出，可尝试停止', stopFailed: '停止失败，可重试', invalidRequest: '操作无效',
       unavailable: '项目运行管理不可用', unexpected: '操作失败，请重试', loadFailed: '无法读取项目，请刷新重试',
       guideTitle: '项目运行', noSessionProject: '当前会话未关联项目', preview: '打开预览', runAddress: '运行地址',
-      waitingPreview: '等待预览就绪…', noPreview: '未检测到可访问的本机预览地址', previewFailed: '无法打开内置浏览器',
+      noPreview: '未检测到可访问的本机预览地址', previewFailed: '无法打开内置浏览器',
     };
     const en = {
       title: 'Project runner', refresh: 'Refresh', loading: 'Loading projects…', empty: 'Add a workspace from the left sidebar.',
@@ -31,14 +32,14 @@ window.__ModuleLoader__.load({
       checkingEnvironment: 'Checking environment', installingRuntime: 'Installing Node.js', preparingManager: 'Preparing package manager',
       installingDependencies: 'Installing dependencies', installingElectron: 'Installing Electron', preparationFailed: 'Could not prepare the environment',
       idle: 'Idle', stopped: 'Stopped', exited: 'Exited', failed: 'Run failed',
-      directory: 'Directory', runCommand: 'Run command', log: 'Error output',
+      directory: 'Directory', log: 'Error output',
       noCommand: 'No run command detected. Check for dev, start, or serve in the root package.json.', missingDirectory: 'Directory is missing', unreadableManifest: 'Could not read package.json',
       unsupportedManager: 'Unsupported package manager', projectRemoved: 'Project was removed. Refresh the list.', alreadyRunning: 'The project is already running',
       commandChanged: 'The run command changed. Refresh and try again.', startFailed: 'Could not start the process', processFailed: 'The process exited with an error',
       exitUnknown: 'Process exit could not be verified. Try stopping it.', stopFailed: 'Could not stop the process. Try again.', invalidRequest: 'Invalid operation',
       unavailable: 'Project runner is unavailable', unexpected: 'Operation failed. Try again.', loadFailed: 'Could not load projects. Refresh and try again.',
       guideTitle: 'Run project', noSessionProject: 'This session has no workspace', preview: 'Open preview', runAddress: 'Run address',
-      waitingPreview: 'Waiting for the preview…', noPreview: 'No reachable local preview address detected', previewFailed: 'Could not open the sidebar browser',
+      noPreview: 'No reachable local preview address detected', previewFailed: 'Could not open the sidebar browser',
     };
     const active = new Set(['starting', 'running', 'stopping']);
     const css = `
@@ -48,29 +49,33 @@ window.__ModuleLoader__.load({
       .dpr-head { justify-content: space-between; gap: 8px; margin-bottom: 16px; }
       .dpr-head h1 { margin: 0; font-size: 18px; line-height: 26px; }
       .dpr-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--dsw-alias-border-l1); }
-      /* The icon owns its own column: everything else — title, actions, directory,
-         run command, feedback — starts on the title's edge, not under the icon. */
-      .dpr-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--dsw-alias-border-l1); overflow-wrap: anywhere; }
-      .dpr-row > :not(.dpr-row-icon) { grid-column: 2; min-width: 0; }
+      /* Icon in its own column, vertically centred against the whole row: title,
+         actions, directory, command, feedback and log all sit to its right. */
+      .dpr-row { display: flex; align-items: center; gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--dsw-alias-border-l1); overflow-wrap: anywhere; }
+      .dpr-row-body { flex: 1 1 auto; min-width: 0; }
       .dpr-row-head { gap: 4px 12px; min-height: 32px; }
-      .dpr-row-icon { display: inline-grid; place-items: center; grid-column: 1; grid-row: 1; align-self: start; width: 32px; height: 32px; }
+      .dpr-row-icon { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; }
       .dpr-row-icon img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 5px; }
       .dpr-row-icon-letter { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: 13px; line-height: 1; }
       .dpr-row-title { flex: 1 1 auto; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
       .dpr-running-dot { display: inline-block; width: 6px; height: 6px; margin-inline-start: 6px; vertical-align: middle; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+      .dpr-issue { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; margin-inline-start: 4px; vertical-align: -2px; color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary)); cursor: help; }
+      .dpr-guide-title .dpr-issue { margin-inline-start: 6px; }
       .dpr-row-actions { justify-content: flex-end; gap: 4px 12px; margin-inline-start: auto; }
       .dpr-btn.dpr-icon-btn { box-sizing: border-box; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; }
       .dpr-spinner { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--dsw-alias-border-l2); border-top-color: currentColor; border-radius: 50%; animation: dpr-spin .8s linear infinite; }
       @keyframes dpr-spin { to { transform: rotate(360deg); } }
       @media (prefers-reduced-motion: reduce) { .dpr-spinner { animation: none; } }
-      .dpr-state, .dpr-message, .dpr-trace, .dpr-address, .dpr-meta { font-size: 12px; line-height: 18px; }
-      .dpr-state, .dpr-muted, .dpr-address dt, .dpr-meta dt { color: var(--dsw-alias-label-secondary); }
-      .dpr-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; }
-      .dpr-meta > div, .dpr-address { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; max-width: 100%; }
-      .dpr-address { margin: 2px 0 0; }
-      .dpr-address dd, .dpr-meta dd { min-width: 0; margin: 0; }
+      .dpr-state, .dpr-message, .dpr-trace, .dpr-meta { font-size: 12px; line-height: 18px; }
+      .dpr-state, .dpr-muted { color: var(--dsw-alias-label-secondary); }
+      .dpr-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; color: var(--dsw-alias-label-tertiary); }
+      .dpr-meta > div { display: flex; flex-wrap: wrap; gap: 0 6px; min-width: 0; max-width: 100%; }
+      .dpr-meta dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+      .dpr-meta-value { display: flex; gap: 6px; }
+      /* Sits on the first text line and stays there when the value wraps. */
+      .dpr-meta-icon { flex: none; align-self: flex-start; margin-block-start: 2px; color: var(--dsw-alias-label-tertiary); }
       .dpr-row-feedback { margin: 4px 0 0; }
-      @container (max-width: 350px) { .dpr-row { grid-template-columns: 24px minmax(0, 1fr); column-gap: 8px; } .dpr-row-icon { width: 24px; height: 24px; margin-block-start: 4px; } .dpr-row-icon-letter { font-size: 11px; } .dpr-row-actions { gap: 4px 6px; } .dpr-meta { flex-direction: column; } }
+      @container (max-width: 350px) { .dpr-row { gap: 8px; } .dpr-row-icon { width: 24px; height: 24px; } .dpr-row-icon-letter { font-size: 11px; } .dpr-row-actions { gap: 4px 6px; } .dpr-meta { flex-direction: column; } }
       .dpr-btn { font: inherit; font-size: 13px; color: inherit; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 5px 10px; white-space: nowrap; cursor: pointer; }
       .dpr-btn:hover:enabled:not([aria-disabled="true"]) { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-overlay)); }
       .dpr-btn:focus-visible, .dpr-trace:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
@@ -93,6 +98,47 @@ window.__ModuleLoader__.load({
       .dpr-guide-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; max-width: 100%; }
       .dpr-guide-feedback { margin: 6px 0 0; margin-inline-start: 40px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
       .dpr-guide-page { padding: 16px; }
+      /* Hint panel, drawn by the page instead of the browser's own tooltip: the
+         row's scroll container would clip a bubble living inside it, so these are
+         portalled to the body and positioned by the component. */
+      .dpr-hint {
+        position: fixed; z-index: 9999; box-sizing: border-box;
+        max-width: 260px; padding: 7px 11px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 10px;
+        /* Two stacked solid layers: even when the theme token carries alpha, the
+           base underneath is opaque, so nothing behind the panel bleeds through. */
+        background-color: var(--dsw-alias-bg-base, #1b1b1e);
+        background-image: linear-gradient(var(--dsw-alias-bg-layer-2, transparent), var(--dsw-alias-bg-layer-2, transparent));
+        box-shadow: 0 8px 24px rgba(0, 0, 0, .32), 0 1px 4px rgba(0, 0, 0, .18);
+        color: var(--dsw-alias-label-primary);
+        font-size: 12px; line-height: 17px; font-weight: 400;
+        white-space: normal; overflow-wrap: anywhere;
+        pointer-events: none;
+        animation: dpr-hint-in .14s ease-out;
+      }
+      /* The pointer tracks the trigger's centre when the panel is clamped to the
+         viewport edge, so it always aims at what it describes. */
+      .dpr-hint::before {
+        content: ''; position: absolute; width: 7px; height: 7px;
+        left: var(--dpr-hint-arrow, 50%); margin-left: -4px;
+        background: inherit;
+        transform: rotate(45deg);
+      }
+      .dpr-hint[data-side='top']::before {
+        bottom: -4px;
+        border-inline-end: 1px solid var(--dsw-alias-border-l2);
+        border-block-end: 1px solid var(--dsw-alias-border-l2);
+      }
+      .dpr-hint[data-side='bottom']::before {
+        top: -4px;
+        border-inline-start: 1px solid var(--dsw-alias-border-l2);
+        border-block-start: 1px solid var(--dsw-alias-border-l2);
+      }
+      @keyframes dpr-hint-in { from { opacity: 0; } }
+      /* Hidden until the component has placed it, so it never flashes at 0,0. */
+      .dpr-hint[data-ready='false'] { opacity: 0; animation: none; }
+      @media (prefers-reduced-motion: reduce) { .dpr-hint { animation: none; } }
     `;
 
     function Icon({ size = 18 }) {
@@ -194,6 +240,120 @@ window.__ModuleLoader__.load({
       return h('span', { className: 'dpr-row-icon', 'aria-hidden': true },
         h('span', { className: 'dpr-row-icon-letter', style: { backgroundColor: tile, color: readableOn(tile), fontWeight: 600 } },
           initialOf(project.title)));
+    }
+
+    /**
+     * A hover hint the page draws itself, instead of the browser's own tooltip.
+     *
+     * The rows sit in a scrolling container that also establishes a containment
+     * context, so a bubble living inside a row would be clipped at the list's
+     * edge. The panel is therefore portalled to the body and placed from the
+     * trigger's own rect: above it when there is room, below it otherwise,
+     * clamped to the viewport with the pointer still aimed at the trigger. It
+     * follows the trigger while the list scrolls and closes on leave, blur,
+     * scroll-off or Escape.
+     *
+     * The trigger keeps its own element — no wrapper — so a hint never changes
+     * the row's layout; its props are merged onto the single child.
+     * @param props.label - the localized hint text.
+     * @param props.children - the single trigger element.
+     */
+    function Hint({ label, children }) {
+      const anchor = React.useRef(null);
+      const panel = React.useRef(null);
+      const timer = React.useRef(0);
+      const [open, setOpen] = React.useState(false);
+
+      const close = React.useCallback(() => {
+        window.clearTimeout(timer.current);
+        setOpen(false);
+      }, []);
+
+      const openHint = React.useCallback(() => {
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setOpen(true), 150);
+      }, []);
+
+      React.useEffect(() => () => window.clearTimeout(timer.current), []);
+
+      React.useEffect(() => {
+        if (!open) return undefined;
+        const escape = event => { if (event.key === 'Escape') close(); };
+        window.addEventListener('keydown', escape);
+        return () => window.removeEventListener('keydown', escape);
+      }, [open, close]);
+
+      React.useLayoutEffect(() => {
+        if (!open) return undefined;
+        const place = () => {
+          const target = anchor.current;
+          const box = panel.current;
+          if (!target || !box) return;
+          const rect = target.getBoundingClientRect();
+          if (rect.bottom < 0 || rect.top > window.innerHeight) {
+            setOpen(false);
+            return;
+          }
+          const width = box.offsetWidth;
+          const height = box.offsetHeight;
+          const below = rect.top - height - 10 < 8;
+          const top = below ? rect.bottom + 10 : rect.top - height - 10;
+          const left = Math.min(Math.max(rect.left + rect.width / 2 - width / 2, 8), window.innerWidth - width - 8);
+          const arrow = Math.min(Math.max(rect.left + rect.width / 2 - left, 12), width - 12);
+          box.style.top = `${Math.round(top)}px`;
+          box.style.left = `${Math.round(left)}px`;
+          box.style.setProperty('--dpr-hint-arrow', `${Math.round(arrow)}px`);
+          box.dataset.side = below ? 'bottom' : 'top';
+          box.dataset.ready = 'true';
+        };
+        place();
+        window.addEventListener('scroll', place, true);
+        window.addEventListener('resize', place);
+        return () => {
+          window.removeEventListener('scroll', place, true);
+          window.removeEventListener('resize', place);
+        };
+      }, [open]);
+
+      return h(React.Fragment, null,
+        React.cloneElement(children, {
+          ref: anchor, onPointerEnter: openHint, onPointerLeave: close, onFocus: openHint, onBlur: close,
+        }),
+        open && createPortal(h('div', {
+          ref: panel, className: 'dpr-hint', role: 'tooltip', 'data-ready': 'false', 'data-side': 'top',
+        }, label), document.body));
+    }
+
+    /** The running marker beside a project name, with its hint panel. */
+    function RunningDot({ label }) {
+      return h(Hint, { label }, h('span', { className: 'dpr-running-dot', 'aria-hidden': true }));
+    }
+
+    /**
+     * The "no run command detected" marker, shown beside the project name.
+     *
+     * The hint itself stays out of the row: hovering the marker opens the drawn
+     * panel, and `aria-label` carries the same text for screen readers.
+     * @param props.label - the localized hint.
+     */
+    function NoCommandIcon({ label }) {
+      return h(Hint, { label },
+        h('span', { className: 'dpr-issue', role: 'img', 'aria-label': label },
+          h('svg', {
+            width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+            h('circle', { cx: 8, cy: 8, r: 6.2 }),
+            h('path', { d: 'M8 4.7v4.1' }),
+            h('path', { d: 'M8 11.4h.01' }))));
+    }
+
+    function MetaIcon({ path }) {
+      return h('svg', {
+        className: 'dpr-meta-icon', width: 14, height: 14, viewBox: '0 0 16 16',
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.35,
+        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }, h('path', { d: path }));
     }
 
     function Panel({ t }) {
@@ -299,38 +459,46 @@ window.__ModuleLoader__.load({
       const action = pendingState !== 'starting' && active.has(state) ? 'stop' : 'run';
       const busy = Boolean(pendingState) || state === 'stopping';
       const preparing = state === 'starting';
-      const hideState = preparing || state === 'running' || (state === 'idle' && !project.command && issue);
+      /* A project that is not running carries no state text; the run button says it. */
+      const hideState = preparing || state === 'running' || state === 'idle';
+      /* The missing-command hint lives in the name's tooltip, not in a line below. */
+      const noCommand = issue === 'noCommand';
       return h('li', { className: 'dpr-row' },
         h(ProjectIcon, { key: project.cwd || project.title, project }),
-        h('div', { className: 'dpr-row-head' },
-          h('strong', { className: 'dpr-row-title' }, project.title,
-            state === 'running' && h('span', { className: 'dpr-running-dot', title: t('running'), 'aria-hidden': true })),
-          h('div', { className: 'dpr-row-actions' },
-            h('span', { className: hideState ? 'dpr-sr' : 'dpr-state', role: 'status' },
-              h('span', { className: 'dpr-sr' }, `${project.title} `), t(state === 'starting' && project.stage ? project.stage : state)),
-            project.command && h('button', {
-              className: 'dpr-btn dpr-icon-btn', type: 'button', 'aria-disabled': busy || undefined,
-              'aria-label': `${t(action)} · ${project.title}`, title: t(action),
-              onClick: () => { if (!busy) void onAction(project, action); },
-            }, preparing ? h('span', { className: 'dpr-spinner', 'aria-hidden': true }) : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
-              action === 'run'
-                ? h('path', { d: 'M5 3.6a.6.6 0 0 1 .91-.51l6.2 4.4a.62.62 0 0 1 0 1.02l-6.2 4.4a.6.6 0 0 1-.91-.51Z' })
-                : h('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.25 }))))),
-        h('dl', { className: 'dpr-meta' },
-          h('div', null, h('dt', null, t('directory')), h('dd', null, project.cwd)),
-          project.command && h('div', null,
-            h('dt', null, t('runCommand')), h('dd', null, h('code', null, project.command)))),
-        state === 'running' && project.previewUrl && h('dl', { className: 'dpr-address' },
-          h('dt', null, t('runAddress')),
-          h('dd', { role: 'status', 'aria-label': `${project.title} · ${t('runAddress')}` },
-            h('code', null, project.previewUrl))),
-        issue && h('p', {
-          className: `dpr-row-feedback dpr-message${issue === 'noCommand' ? ' dpr-muted' : ''}`,
-          role: issue === 'noCommand' ? undefined : 'alert',
-        }, t(issue)),
-        project.detail && h('pre', {
-          className: 'dpr-trace', tabIndex: 0, role: 'region', 'aria-label': `${project.title} · ${t('log')}`,
-        }, project.detail),
+        h('div', { className: 'dpr-row-body' },
+          h('div', { className: 'dpr-row-head' },
+            h('strong', { className: 'dpr-row-title' }, project.title,
+              noCommand && h(NoCommandIcon, { label: t('noCommand') }),
+              state === 'running' && h(RunningDot, { label: t('running') })),
+            h('div', { className: 'dpr-row-actions' },
+              h('span', { className: hideState ? 'dpr-sr' : 'dpr-state', role: 'status' },
+                h('span', { className: 'dpr-sr' }, `${project.title} `), t(state === 'starting' && project.stage ? project.stage : state)),
+              project.command && h(Hint, { label: t(action) }, h('button', {
+                className: 'dpr-btn dpr-icon-btn', type: 'button', 'aria-disabled': busy || undefined,
+                'aria-label': `${t(action)} · ${project.title}`,
+                onClick: () => { if (!busy) void onAction(project, action); },
+              }, preparing ? h('span', { className: 'dpr-spinner', 'aria-hidden': true }) : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
+                action === 'run'
+                  ? h('path', { d: 'M5 3.6a.6.6 0 0 1 .91-.51l6.2 4.4a.62.62 0 0 1 0 1.02l-6.2 4.4a.6.6 0 0 1-.91-.51Z' })
+                  : h('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.25 })))))),
+          h('dl', { className: 'dpr-meta' },
+            h('div', null,
+              h('dt', { className: 'dpr-sr' }, t('directory')),
+              h('dd', { className: 'dpr-meta-value' },
+                h(MetaIcon, { path: 'M2.6 4.6a1 1 0 0 1 1-1h2.6l1.3 1.5h4.9a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1Z' }),
+                h('span', null, project.cwd))),
+            state === 'running' && project.previewUrl && h('div', null,
+              h('dt', { className: 'dpr-sr' }, t('runAddress')),
+              h('dd', { className: 'dpr-meta-value', role: 'status', 'aria-label': `${project.title} · ${t('runAddress')}` },
+                h(MetaIcon, { path: 'M6.5 9.5l3-3M5.4 7.2 3.8 8.8a2.4 2.4 0 0 0 3.4 3.4l1.6-1.6m1.8-1.8 1.6-1.6a2.4 2.4 0 0 0-3.4-3.4L7.2 5.4' }),
+                h('span', null, project.previewUrl)))),
+          issue && !noCommand && h('p', {
+            className: 'dpr-row-feedback dpr-message',
+            role: 'alert',
+          }, t(issue)),
+          project.detail && h('pre', {
+            className: 'dpr-trace', tabIndex: 0, role: 'region', 'aria-label': `${project.title} · ${t('log')}`,
+          }, project.detail)),
       );
     }
 
@@ -339,7 +507,6 @@ window.__ModuleLoader__.load({
       const [project, setProject] = React.useState(undefined);
       const [issue, setIssue] = React.useState('');
       const [busy, setBusy] = React.useState('');
-      const wanted = requestedPreviews.get(tab.signal);
       const mounted = React.useRef(false);
       React.useEffect(() => {
         mounted.current = true;
@@ -435,8 +602,13 @@ window.__ModuleLoader__.load({
       const state = busy === 'run' ? 'starting' : busy === 'stop' ? 'stopping' : project?.state;
       const action = active.has(state) ? 'stop' : 'run';
       const displayState = (state === 'starting' && project?.stage) || state;
-      const waiting = Boolean(wanted && project?.runId === wanted && state === 'running' && !project.previewUrl && !project.previewUnavailable);
-      const message = issue || project?.issue || (waiting ? 'waitingPreview' : project?.previewUnavailable ? 'noPreview' : '');
+      /* Same as the panel: idle and running keep their text for screen readers only. */
+      const hideState = Boolean(displayState) && (state === 'running' || state === 'idle');
+      /* A run this card starts still opens its preview once the address is ready;
+         the card stays quiet while it waits, so only a real problem shows here. */
+      const message = issue || project?.issue || (project?.previewUnavailable ? 'noPreview' : '');
+      /* The missing-command hint hangs off the name instead of filling a line below. */
+      const noCommand = message === 'noCommand';
       return h('div', { className: 'dpr-guide-entry' },
         h('div', { className: 'dpr-guide-row' },
           h('div', { className: 'dpr-guide-main' },
@@ -444,9 +616,10 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dpr-guide-item' },
               h('span', { className: 'dpr-guide-title' },
                 h('span', { className: 'dpr-guide-name', title: project?.title }, project?.title ?? t('guideTitle')),
-                state === 'running' && h('span', { className: 'dpr-running-dot', title: t('running'), 'aria-hidden': true })),
+                noCommand && h(NoCommandIcon, { label: t('noCommand') }),
+                state === 'running' && h(RunningDot, { label: t('running') })),
               h('span', { className: 'dpr-guide-meta' },
-                h('span', { className: state === 'running' ? 'dpr-sr' : 'dpr-state', role: 'status' },
+                h('span', { className: hideState ? 'dpr-sr' : 'dpr-state', role: 'status' },
                   displayState ? t(displayState) : t(issue || (project === null ? 'noSessionProject' : 'loading'))),
                 project?.command && h('code', { title: project.command }, project.command)))),
           project?.command && h('div', { className: 'dpr-guide-actions' },
@@ -458,7 +631,7 @@ window.__ModuleLoader__.load({
               'aria-label': `${t(action)} · ${project.title}`,
               onClick: () => { if (!busy && state !== 'stopping') void operate(action); },
             }, t(action)))),
-        project && message && h('p', { className: 'dpr-guide-feedback', role: waiting ? 'status' : 'alert' }, t(message)),
+        project && message && !noCommand && h('p', { className: 'dpr-guide-feedback', role: 'alert' }, t(message)),
         project?.detail && h('pre', {
           className: 'dpr-trace', tabIndex: 0, role: 'region', 'aria-label': `${project.title} · ${t('log')}`,
         }, project.detail),

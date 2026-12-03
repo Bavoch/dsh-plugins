@@ -141,7 +141,11 @@ ${TITLE_LAYOUT} {
 }
 ${TITLE_LAYOUT} > ${TITLE_LEADING} { grid-area: before; }
 ${TITLE_BODY} { grid-area: text; min-width: 0; max-width: none !important; }
-${TITLE_LAYOUT} > ${TITLE_ELAPSED} { grid-area: elapsed; justify-self: end; }
+${TITLE_LAYOUT} > ${TITLE_ELAPSED} { grid-area: elapsed; justify-self: start; margin-inline-start: calc(var(--dsh-task-title-padding) - 4px); }
+${TITLE_ELAPSED} { display: inline-flex; align-items: baseline; flex-wrap: nowrap; gap: 8px; white-space: nowrap; }
+[data-dsh-task-pinned] ${TITLE_ELAPSED}:has([data-dsh-turn-diff]) {
+  padding-inline-end: 4px; background-color: var(--dsw-alias-card-fill); border-radius: 4px;
+}
 ${TITLE_ELAPSED}:empty { display: none; }
 ${TEXT_LAYOUT}::before {
   content: '';
@@ -781,9 +785,25 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
         const dismissPreview = event => {
           if (event.key === 'Escape' && previewAnchor) closePreview();
         };
+        // The header's turn arrows ask the pager to move instead of scrolling:
+        // every turn they would scroll to is hidden while this view is paging.
+        // A request names its turn, so a jump to either end is one page change.
+        const stepTurn = event => {
+          const { direction, turn } = event.detail ?? {};
+          if (direction !== 1 && direction !== -1) return;
+          const target = Number.isInteger(turn) ? pages.findIndex(page => Number(page.key) === turn) : -1;
+          if (target < 0) {
+            navigate(direction);
+            return;
+          }
+          const from = pages.findIndex(page => page.key === selectedKey);
+          if (from === target) return;
+          changePage(pages[target].key, target < from ? -1 : 1);
+        };
         scroller.addEventListener('click', stop, true);
         scroller.addEventListener('pointerover', enterTitle);
         scroller.addEventListener('pointerout', leaveTitle);
+        scroller.addEventListener('dsh-turn-navigate', stepTurn);
         document.addEventListener('keydown', dismissPreview);
         window.addEventListener('resize', closePreview);
         sync();
@@ -797,6 +817,7 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           scroller.removeEventListener('click', stop, true);
           scroller.removeEventListener('pointerover', enterTitle);
           scroller.removeEventListener('pointerout', leaveTitle);
+          scroller.removeEventListener('dsh-turn-navigate', stepTurn);
           document.removeEventListener('keydown', dismissPreview);
           window.removeEventListener('resize', closePreview);
           scroller.removeAttribute('data-dsh-native-task-titles');
@@ -825,7 +846,14 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
               className: 'dsh-sp-status-announcement', 'data-phase': phase,
               role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true',
             }, label), record.host, `${record.key}-status`),
-            elapsed !== undefined && createPortal(h('span', { className: CSS_TIME }, elapsed), record.elapsedHost, `${record.key}-elapsed`),
+            elapsed !== undefined && createPortal(h(React.Fragment, null,
+              h('span', { className: CSS_TIME }, elapsed),
+              h('span', {
+                'data-dsh-turn-diff-seat': '',
+                'data-session-id': sessionId,
+                'data-turn': record.turn,
+                'data-settled': turn?.end ? '' : undefined,
+              })), record.elapsedHost, `${record.key}-elapsed`),
           ];
         }));
     }
