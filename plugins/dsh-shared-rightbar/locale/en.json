@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Shared right sidebar",
-    "description": "Keep the sidebar's open or collapsed state, tabs, and terminals when creating or switching sessions in a workspace."
+    "description": "Share the right sidebar and its tabs across a workspace. When returning to a session, select its last active tab if it is still open."
   }
 }

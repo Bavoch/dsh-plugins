@@ -164,7 +164,23 @@ window.__ModuleLoader__.load({
         chip.removeAttribute(CHIP_ART_ATTR);
         image.remove();
       };
-      image.src = `${window.location.origin}${PROJECT_ICON_ROUTE}?path=${encodeURIComponent(path)}`;
+      image.src = projectIconUrl(path);
+    }
+
+    const projectIconUrl = (path) => `${window.location.origin}${PROJECT_ICON_ROUTE}?path=${encodeURIComponent(path)}`;
+
+    function WorkspaceMenuIcon({ path }) {
+      const [loaded, setLoaded] = React.useState(false);
+      return h(React.Fragment, null,
+        !loaded && h(IconFolderCloseRegular, { size: 16 }),
+        path && h('img', {
+          src: projectIconUrl(path),
+          alt: '',
+          draggable: false,
+          style: { display: loaded ? 'block' : 'none', width: '100%', height: '100%', objectFit: 'contain' },
+          onLoad: () => setLoaded(true),
+          onError: () => setLoaded(false),
+        }));
     }
 
     /**
@@ -314,10 +330,6 @@ window.__ModuleLoader__.load({
       const workspaceSnapshot = useWorkspaces((state) => state);
       const workspaces = workspaceSnapshot.items;
       const general = generalWorkspace(workspaces);
-      const getAnchorRect = React.useCallback(
-        () => (anchorRef && anchorRef.current ? anchorRef.current.getBoundingClientRect() : null),
-        [anchorRef],
-      );
 
       const [errorOpen, setErrorOpen] = React.useState(false);
       const [modalError, setModalError] = React.useState(null);
@@ -574,7 +586,7 @@ window.__ModuleLoader__.load({
         .map((workspace) => ({
           id: workspace.workspaceId,
           label: workspace.displayTitle ?? workspace.title ?? workspace.workspaceId,
-          icon: h(IconFolderCloseRegular, { size: 16 }),
+          icon: h(WorkspaceMenuIcon, { key: workspace.path, path: workspace.path }),
           disabled: busy,
         }));
       const addEntries = [{
@@ -613,7 +625,7 @@ window.__ModuleLoader__.load({
           onClose,
           side: 'bottom',
           portal: true,
-          getAnchorRect,
+          anchorRef,
         }),
         open && items.length > 0 && workspaceSnapshot.phase === 'pending'
           ? h('div', { role: 'status', style: { padding: '8px 12px', fontSize: 12, opacity: 0.7 } }, t('picker.loading'))

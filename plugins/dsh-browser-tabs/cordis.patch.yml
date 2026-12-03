@@ -1,0 +1,3 @@
+- insert:
+    - id: browser-tabs
+      name: '@local/dsh-browser-tabs'

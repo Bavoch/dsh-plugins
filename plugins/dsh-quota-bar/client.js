@@ -2,14 +2,8 @@
  * Client half: a compact quota reading (ring + amount) below the composer,
  * including the blank New Session screen. Hovering a reading shows its detail.
  *
- * Why this data source: PandaGO queries its own `/api/ai-quota`, which DSH does
- * not have. DSH exposes the same shape through the account controller —
- * `ctx.remote.account.getBalance(client)` returns the recharge-wallet balances
- * and a usage link — so the bar reads that instead of inventing a number. When
- * the account is signed out the call answers `null`, and the bar renders
- * nothing and reserves no height.
- *
- * Both composer variants use the composer's own status-row container.
+ * Both composer variants use the composer's own status-row container and the
+ * quota snapshot served by this plugin's Host route.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-quota-bar',
@@ -25,7 +19,7 @@ window.__ModuleLoader__.load({
     const REFRESH_MS = 45_000;
     let lastQuotaRows = [];
 
-    /** The Host route that projects magpie's live quota snapshot. */
+    /** The Host route that projects provider readings and availability. */
     const ROUTE = '/api/model-quotas';
 
     /** Browser-local key for the per-account display settings. */
@@ -127,10 +121,8 @@ window.__ModuleLoader__.load({
     /**
      * Every connected model account, as the Host projects it.
      *
-     * The rows come from magpie's own quota snapshot (one entry per signed-in
-     * account), so each row is a real reading: percent remaining on the most
-     * constrained window, the plan, and the reset time. Nothing is derived from
-     * pricing or token history.
+     * The Host supplies the latest provider readings and signals when a
+     * signed-in account only has a last-known reading or is unavailable.
      */
     function useQuotas(ctx) {
       const [rows, setRows] = React.useState(() => lastQuotaRows);
@@ -146,10 +138,10 @@ window.__ModuleLoader__.load({
               credentials: 'same-origin',
               headers: { accept: 'application/json' },
             });
-            if (!living) return;
+            if (!living || !response.ok) return;
             const payload = await response.json();
-            if (!living) return;
-            const next = Array.isArray(payload?.rows) ? payload.rows : [];
+            if (!living || !Array.isArray(payload?.rows)) return;
+            const next = payload.rows;
             lastQuotaRows = next;
             setRows((previous) => (sameRows(previous, next) ? previous : next));
           } catch {
@@ -336,6 +328,8 @@ window.__ModuleLoader__.load({
       addGroup(undefined, [
         ['plan', row.plan], ['account', row.account],
         [hasCreditInfo ? 'creditBalance' : 'balance', creditBalance],
+        ['status', row.status === 'unavailable' ? t('status.unavailable') : undefined],
+        ['readAt', date(row.readAt)],
       ]);
       if (row.credited === true) {
         addGroup(undefined, [['total', row.amount], ['nextReset', resetTime(row.resetAt, now, t)],
@@ -446,6 +440,7 @@ window.__ModuleLoader__.load({
         : hasWindows ? undefined
           : typeof row.remaining === 'number' ? `${row.remaining}%` : row.balance;
       const label = row.name;
+      const status = row.status ? t(`status.${row.status}`) : undefined;
 
       const detail = quotaDetails(row, t);
       const hasDetail = detail.length > 0;
@@ -492,7 +487,7 @@ window.__ModuleLoader__.load({
         className: 'dsh-quota-item',
         'data-exhausted': exhausted ? 'true' : 'false',
         tabIndex: 0,
-        'aria-label': `${label} ${ariaValue ?? ''}`.trim(),
+        'aria-label': [label, ariaValue, status].filter(Boolean).join(' '),
         'aria-controls': open && hasDetail ? detailId : undefined,
         'aria-keyshortcuts': hasDetail ? 'ArrowDown' : undefined,
         onMouseEnter: show,
@@ -513,6 +508,7 @@ window.__ModuleLoader__.load({
         Number.isFinite(row.remaining) && h(Ring, { key: 'ring', percent: row.remaining }),
         h('span', { key: 'name', className: 'dsh-quota-name' }, label),
         ...(Array.isArray(valueNodes) ? valueNodes : [valueNodes]),
+        status && h('span', { key: 'status', className: 'dsh-quota-winkey' }, status),
       ]);
 
       if (!open || !hasDetail) return item;
@@ -1465,6 +1461,10 @@ window.__ModuleLoader__.load({
               'label.balance': '余额',
               'label.plan': '套餐',
               'label.account': '账号',
+              'label.status': '状态',
+              'label.readAt': '读取时间',
+              'status.stale': '上次读取',
+              'status.unavailable': '暂不可用',
               'label.remaining': '剩余额度',
               'label.nextReset': '下次重置',
               'label.clear': '下次清空',
@@ -1512,6 +1512,10 @@ window.__ModuleLoader__.load({
               'label.balance': 'Balance',
               'label.plan': 'Plan',
               'label.account': 'Account',
+              'label.status': 'Status',
+              'label.readAt': 'Read at',
+              'status.stale': 'Last reading',
+              'status.unavailable': 'Unavailable',
               'label.remaining': 'Remaining quota',
               'label.nextReset': 'Next reset',
               'label.clear': 'Next clear',

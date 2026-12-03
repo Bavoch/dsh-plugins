@@ -27,12 +27,18 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const { createElement: h, useCallback, useLayoutEffect, useEffect, useRef, useState } = React;
     const { createPortal } = require('react-dom');
+    const { QuotePreview } = require('@deepseek-ai/dsh-client-ui-primitives');
     const POINTER_PATH = 'M7.904 17.563a1.2 1.2 0 0 0 2.228 .308l2.09 -3.093l4.907 4.907a1.067 1.067 0 0 0 1.509 0l1.047 -1.047a1.067 1.067 0 0 0 0 -1.509l-4.907 -4.907l3.113 -2.09a1.2 1.2 0 0 0 -.309 -2.228l-13.582 -3.904l3.904 13.563';
     const NS = 'previewElementContext';
     const INPUT_SLOT = 'conversation.input.overlay';
+    const MESSAGE_QUOTE_SLOT = 'conversation.user.text.node';
     const MAIN_CONVERSATION = '[data-slot="main.conversation"]';
     const BROWSER = 'webview[data-sidebar-browser-frame="webview"]';
     const TAB_BODY = '[data-slot="sidebar.right.pane.tab"]';
+    const QUOTE_NODE = '[data-composer-quote]';
+    const QUOTE_LABEL = 'data-dsh-preview-quote-label';
+    const PREVIEW_QUOTE = `${QUOTE_NODE}:has([${QUOTE_LABEL}])`;
+    const SENT_QUOTE = 'data-dsh-sent-preview-quote';
     const styles = [
       '.dsh-preview-pick-anchor { display: contents; }',
       '.dsh-preview-pick { display: inline-flex; flex: none; align-items: center; justify-content: center;',
@@ -42,14 +48,19 @@ window.__ModuleLoader__.load({
       '.dsh-preview-pick[aria-pressed="true"] { color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-interactive-bg-hover); }',
       '.dsh-preview-pick-layer { position: absolute; inset: 0; z-index: 2; overflow: hidden; cursor: crosshair; touch-action: none; }',
       '.dsh-preview-pick-highlight { position: absolute; pointer-events: none; box-sizing: border-box; border: 2px solid #4169e1; background: #4169e129; }',
-      '[data-composer-quote] [data-quote-preview]:has(> [data-dsh-preview-quote-label]) {',
-      '  align-items: center; flex-direction: row-reverse; gap: 2px; max-width: min(100%, 16rem); padding: 0 3px 0 7px;',
-      '  border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary);',
+      `:is(${PREVIEW_QUOTE}, [${SENT_QUOTE}]) [data-quote-preview] {`,
+      '  align-items: center; max-width: min(100%, 16rem);',
+      '  border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-primary);',
+      '  background: color-mix(in srgb, var(--dsw-alias-label-primary) 11%, transparent);',
       '  font-size: var(--dsh-content-font-size-secondary, 13px); line-height: calc(20px + var(--dsh-content-font-delta, 0px)); }',
-      '[data-dsh-preview-quote-label] > :first-child, [data-dsh-preview-quote-label] > :last-child { display: none; }',
-      '[data-dsh-preview-quote-label]::before { content: attr(data-dsh-preview-quote-label) / ""; }',
-      '[data-quote-preview]:has(> [data-dsh-preview-quote-label]) > button > svg:first-child { display: none; }',
-      '[data-quote-preview]:has(> [data-dsh-preview-quote-label]) > button > svg:last-child { opacity: 1; }',
+      `${PREVIEW_QUOTE} [data-quote-preview] { flex-direction: row-reverse; gap: 3px; padding: 0 4px 0 8px; }`,
+      `[${QUOTE_LABEL}] > :first-child, [${QUOTE_LABEL}] > :last-child { display: none; }`,
+      `[${QUOTE_LABEL}]::before { content: attr(${QUOTE_LABEL}) / ""; }`,
+      `${PREVIEW_QUOTE} [data-quote-preview] > button > svg:first-child { display: none; }`,
+      `${PREVIEW_QUOTE} [data-quote-preview] > button > svg:last-child { opacity: 1; }`,
+      `[${SENT_QUOTE}] [data-quote-preview] { padding-inline: 8px; }`,
+      `[${SENT_QUOTE}] [data-quote-preview] > :first-child,`,
+      `[${SENT_QUOTE}] [data-quote-preview-text] > :last-child { display: none; }`,
       '.dsh-preview-pick-status { position: absolute; inset: auto 8px 8px; z-index: 3; pointer-events: none; margin: 0 auto;',
       '  width: fit-content; max-width: calc(100% - 16px); box-sizing: border-box; padding: 6px 9px;',
       '  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-base);',
@@ -197,6 +208,42 @@ window.__ModuleLoader__.load({
       return typeof value === 'string' ? value.slice(0, limit).replace(/\s+/g, ' ').trim() : '';
     }
 
+    function previewQuoteTitle(text, tag) {
+      return text.slice(0, 60) || tag;
+    }
+
+    function quoteField(line, field) {
+      const prefix = `${field}: `;
+      return line?.startsWith(prefix) ? line.slice(prefix.length) : undefined;
+    }
+
+    function readPreviewQuote(text) {
+      // Sending preserves quote text, while the composer-only summary is lost.
+      const lines = text.split('\n', 6);
+      for (const locale of Object.values(copy)) {
+        const address = quoteField(lines[0], locale.page)?.split(' · ').at(-1);
+        if (!address || !pageAddress(address)) continue;
+        const frame = quoteField(lines[1], locale.frame);
+        const [elementLine, selectorLine, textLine, extraLine] = lines.slice(frame ? 2 : 1);
+        const tag = /^<([^<>\s]+)>$/u.exec(quoteField(elementLine, locale.element) ?? '')?.[1];
+        const selector = quoteField(selectorLine, locale.selector);
+        const label = quoteField(textLine, locale.text);
+        if (!tag || !selector || extraLine !== undefined || (textLine !== undefined && !label)) continue;
+        return { title: previewQuoteTitle(label ?? '', tag), selector };
+      }
+      return undefined;
+    }
+
+    function PreviewMessageQuote({ node }) {
+      const text = node.data.text;
+      const preview = readPreviewQuote(text);
+      if (!preview) return h(QuotePreview, { text });
+      const { title, selector } = preview;
+      return h('span', { [SENT_QUOTE]: '' }, h(QuotePreview, {
+        text, summary: { label: title, title, detail: selector, body: text },
+      }));
+    }
+
     function PickerLayer({ frame, page, finish, insert, t }) {
       const [box, setBox] = useState(null);
       const lifetime = useRef({ stopped: false, picking: false, busy: false, pointer: null, animation: 0 });
@@ -300,7 +347,7 @@ window.__ModuleLoader__.load({
             t('selector') + ': ' + selector,
             text && t('text') + ': ' + text,
           ].filter(Boolean).join('\n');
-          const added = insert(content, { label: t('quote'), title: text.slice(0, 60) || tag, detail: selector, body: content });
+          const added = insert(content, { label: t('quote'), title: previewQuoteTitle(text, tag), detail: selector, body: content });
           finish(added ? '' : 'unavailable');
         } catch {
           if (!state.stopped) finish('failed');
@@ -377,8 +424,7 @@ window.__ModuleLoader__.load({
     }
 
     function decorateComposerQuotes(editor) {
-      const attribute = 'data-dsh-preview-quote-label';
-      const sources = '[data-composer-quote] [data-quote-preview-text]';
+      const sources = `${QUOTE_NODE} [data-quote-preview-text]`;
       const labels = new Map(Object.values(copy).map(locale => [locale.quote, locale]));
       const sync = () => {
         for (const source of editor.querySelectorAll(sources)) {
@@ -389,21 +435,64 @@ window.__ModuleLoader__.load({
           const locatorPrefix = locale?.selector + ': ';
           const locator = lines.find(line => line.startsWith(locatorPrefix))?.slice(locatorPrefix.length);
           if (!locale || !locator || !lines[0]?.startsWith(locale.page + ': ') || !accessibleTitle?.textContent) {
-            source.removeAttribute(attribute);
+            source.removeAttribute(QUOTE_LABEL);
             continue;
           }
           const title = accessibleTitle.textContent;
           const suffix = ' ' + locator;
-          source.setAttribute(attribute, title.endsWith(suffix) ? title.slice(0, -suffix.length) : title);
+          source.setAttribute(QUOTE_LABEL, title.endsWith(suffix) ? title.slice(0, -suffix.length) : title);
         }
       };
       const observer = new MutationObserver(sync);
       observer.observe(editor, { childList: true, subtree: true, characterData: true });
       sync();
+
+      // React derives pointer-enter from either pointer-over or pointer-out.
+      // Suppress entry into preview chips before it reaches the native HoverCard.
+      // Click, pointer-down and focus events still reach the remove button.
+      const doc = editor.ownerDocument;
+      const stopHover = (event) => {
+        const leaving = event.type === 'pointerout';
+        const entered = leaving ? event.relatedTarget : event.target;
+        if (!(entered instanceof Element) || !editor.contains(entered)) return;
+        const quote = entered.closest(PREVIEW_QUOTE);
+        if (!quote) return;
+        event.stopPropagation();
+        if (leaving && event.target instanceof Element && !event.target.closest(PREVIEW_QUOTE)) {
+          // Let the previous control dismiss its tooltip without entering this chip.
+          event.target.dispatchEvent(new PointerEvent('pointerout', {
+            bubbles: true, composed: true, relatedTarget: quote.parentElement,
+            pointerId: event.pointerId, pointerType: event.pointerType,
+          }));
+        }
+      };
+      doc.addEventListener('pointerover', stopHover, true);
+      doc.addEventListener('pointerout', stopHover, true);
       return () => {
         observer.disconnect();
-        for (const source of editor.querySelectorAll('[' + attribute + ']')) source.removeAttribute(attribute);
+        doc.removeEventListener('pointerover', stopHover, true);
+        doc.removeEventListener('pointerout', stopHover, true);
+        for (const source of editor.querySelectorAll(`[${QUOTE_LABEL}]`)) source.removeAttribute(QUOTE_LABEL);
       };
+    }
+
+    function placeCaretAfterQuote(editor, quote) {
+      const doc = editor.ownerDocument;
+      if (doc.activeElement !== editor) editor.focus({ preventScroll: true });
+      const range = doc.createRange();
+      const next = quote.nextSibling;
+      const text = next?.nodeType === Node.TEXT_NODE ? next : next?.firstChild;
+      // Native Lexical quote insertion puts a space immediately behind the chip.
+      if (text?.nodeType === Node.TEXT_NODE && text.data.startsWith(' ')) {
+        range.setStart(text, 1);
+      } else {
+        range.setStartAfter(quote);
+      }
+      range.collapse(true);
+      const selection = doc.getSelection();
+      if (!selection || (selection.isCollapsed && selection.anchorNode === range.startContainer
+        && selection.anchorOffset === range.startOffset)) return;
+      selection.collapse(range.startContainer, range.startOffset);
     }
 
     function ComposerBridge({ sessionId, inputActions, t }) {
@@ -434,17 +523,32 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
-      function canInsert() {
+      function currentEditor() {
         const node = marker.current;
-        return !!node?.isConnected && !!node.closest(MAIN_CONVERSATION)
-          && node.closest('[data-conversation-session]')?.dataset.conversationSession === sessionId
-          && !!node.closest('[data-composer-card]')?.querySelector('[data-composer-input][contenteditable="true"]');
+        if (!node?.isConnected || !node.closest(MAIN_CONVERSATION)
+          || node.closest('[data-conversation-session]')?.dataset.conversationSession !== sessionId) return null;
+        return node.closest('[data-composer-card]')?.querySelector('[data-composer-input][contenteditable="true"]');
+      }
+
+      function insert(text, summary) {
+        const editor = currentEditor();
+        if (!editor) return false;
+        const previousQuotes = new Set(editor.querySelectorAll(QUOTE_NODE));
+        if (!inputActions.insertQuote(text, summary)) return false;
+        // The native insertion is a discrete update, so its quote host is present on return.
+        const addedQuote = [...editor.querySelectorAll(QUOTE_NODE)].find((quote) => !previousQuotes.has(quote));
+        if (addedQuote) {
+          // Lexical's focus update commits after insertion and can reset a synchronous DOM caret.
+          queueMicrotask(() => {
+            if (currentEditor() === editor && editor.contains(addedQuote)) placeCaretAfterQuote(editor, addedQuote);
+          });
+        }
+        return true;
       }
 
       return h(React.Fragment, null, h('span', { ref: marker, hidden: true }),
         frames.map(frame => h(BrowserPicker, {
-          key: frame.getAttribute('name'), frame, active, setActive, canInsert, t,
-          insert: (text, summary) => canInsert() && inputActions.insertQuote(text, summary),
+          key: frame.getAttribute('name'), frame, active, setActive, canInsert: () => !!currentEditor(), t, insert,
         })));
     }
 
@@ -466,6 +570,9 @@ window.__ModuleLoader__.load({
         ctx.slots.inject(INPUT_SLOT, () => ctx.slots.register({
           name: INPUT_SLOT, id: 'preview-element-context', locale: NS,
         }, PreviewContext));
+        ctx.slots.inject(MESSAGE_QUOTE_SLOT, () => ctx.slots.register({
+          name: MESSAGE_QUOTE_SLOT, key: 'quote', priority: 90,
+        }, PreviewMessageQuote));
       },
     };
   },

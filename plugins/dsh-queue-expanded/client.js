@@ -9,9 +9,8 @@
  *
  * Two layers, because each covers what the other cannot:
  *
- *  1. CSS hides the collapse affordance (the header's chevron) and un-hides a
- *     list React already rendered, so the very first paint is correct and there
- *     is no observable "collapsed" flash.
+ *  1. CSS removes the count header from layout and un-hides a list React
+ *     already rendered.
  *  2. One `click()` on the shipped toggle expands the dock, which is what makes
  *     React render the rows in the first place.
  *
@@ -24,14 +23,10 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const DOCK = '[data-queue-dock]';
-    const TOGGLE = `${DOCK} [aria-expanded]`;
+    const TOGGLE = `${DOCK} > div > button[aria-expanded][aria-controls]`;
 
-    /**
-     * Hide the toggle's chevron only: the header keeps its role as the dock's
-     * label, and collapsing is no longer offered.
-     */
     const STYLESHEET = `
-${DOCK} button[aria-expanded] svg {
+${TOGGLE} {
   display: none;
 }
 

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Clear final results",
-    "description": "See the current stage and the latest progress update during a turn, followed by key results and verification details. Press Tab to accept a next-step suggestion in the empty composer."
+    "description": "See live task progress during a turn and a short summary of user-visible changes at the end. Press Tab to accept a next-step suggestion in the empty composer."
   }
 }

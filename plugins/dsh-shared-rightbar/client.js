@@ -7,34 +7,93 @@ window.__ModuleLoader__.load({
     const HOLD = '@local/dsh-shared-rightbar';
     const noop = () => {};
 
+    function rememberActiveTab(sidebar) {
+      const selections = new Map();
+      const keyFor = sessionId => `dsh.shared-rightbar.active-tab.v1.${sessionId}`;
+      let selectedId;
+      let ownerId;
+      let frame = 0;
+      let unsubscribe = noop;
+
+      function track(sessionId, sharedId) {
+        if (sessionId === selectedId && sharedId === ownerId) return;
+        unsubscribe();
+        unsubscribe = noop;
+        cancelAnimationFrame(frame);
+        selectedId = sessionId;
+        ownerId = sharedId;
+        if (!sessionId || !sharedId) return;
+
+        const attach = () => {
+          const store = sidebar.adopted.get(sharedId)?.store;
+          if (!store) {
+            frame = requestAnimationFrame(attach);
+            return;
+          }
+          const layoutOf = () => store.getSnapshot().bySession[sharedId]?.layout;
+          let restorePending = true;
+          const sync = () => {
+            let layout = layoutOf();
+            if (!layout) return;
+            if (restorePending) {
+              restorePending = false;
+              let saved = selections.get(sessionId);
+              if (!saved) {
+                try { saved = JSON.parse(localStorage.getItem(keyFor(sessionId))); }
+                catch { /* Keep using the live selection when storage is unavailable. */ }
+              }
+              const tab = layout.tabs[saved?.tabId];
+              if (tab && tab.kind === saved.kind && tab.contentId === saved.contentId) {
+                store.actions.focusTab(sharedId, tab.id);
+                layout = layoutOf();
+              }
+            }
+            const tab = layout.tabs[layout.nodes[layout.activePaneId]?.activeTabId];
+            if (!tab) return;
+            const previous = selections.get(sessionId);
+            if (previous?.tabId === tab.id && previous.kind === tab.kind && previous.contentId === tab.contentId) return;
+            const saved = { tabId: tab.id, kind: tab.kind, contentId: tab.contentId };
+            selections.set(sessionId, saved);
+            try { localStorage.setItem(keyFor(sessionId), JSON.stringify(saved)); }
+            catch { /* The in-memory selection still works. */ }
+          };
+          unsubscribe = store.subscribe(sync);
+          sync();
+        };
+        attach();
+      }
+
+      return track;
+    }
+
     function shareWorkspaceViews(ctx, views) {
       const set = views.set;
       const lifetime = new AbortController();
       const workspaces = new Map();
+      const trackActiveTab = rememberActiveTab(ctx.sidebarRight);
       let native = views.getSnapshot();
-      let owner;
 
       const project = next => {
         native = next;
         const selected = next.find(view => view.selected);
+        let shared = selected;
         if (selected) {
           const cwd = ctx.sessions.list.getSnapshot().byId[selected.sessionId]?.cwd;
-          const saved = workspaces.get(cwd);
-          if (saved && next.some(view => view.reference === saved.reference)) {
-            owner = saved;
-          } else {
-            owner = selected;
-            if (cwd !== undefined) {
-              // Keep the actual mounted view alive so terminals, browser navigation
-              // and file views keep their original tab identities and Session context.
+          if (cwd !== undefined) {
+            const saved = workspaces.get(cwd);
+            const retained = next.find(view => view.reference === saved?.reference);
+            if (retained) {
+              shared = retained;
+            } else {
+              // Retain the workspace's actual panel and its existing tab identities.
               workspaces.set(cwd, selected);
               selected.retainTab(HOLD, lifetime.signal);
             }
           }
         }
 
-        const shared = next.find(view => view.reference === owner?.reference);
-        if (!shared || shared === selected) {
+        trackActiveTab(selected?.sessionId, shared?.sessionId);
+        if (shared === selected) {
           set(next);
           return;
         }
@@ -47,6 +106,7 @@ window.__ModuleLoader__.load({
       views.set = project;
       project(native);
       return () => {
+        trackActiveTab(undefined, undefined);
         views.set = set;
         set(native);
         lifetime.abort();

@@ -1,0 +1,6 @@
+- id: session-title-llm
+  disabled: true
+
+- insert:
+    - id: latest-session-title
+      name: '@local/dsh-latest-session-title'

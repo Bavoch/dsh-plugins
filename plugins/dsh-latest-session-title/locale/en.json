@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Latest prompt title",
+    "description": "Generates a title of up to 11 characters from the latest user prompt. Manually renamed sessions retain their pinned titles."
+  }
+}

@@ -147,6 +147,56 @@ window.__ModuleLoader__.load({
     const WORKSPACE_ROW = '[role="treeitem"][data-row-key^="workspace:"]';
     /** Presence marks a workspace row whose leading cell shows real artwork. */
     const WORKSPACE_ARTWORK = 'data-workspace-icon';
+    const NATIVE_MENU_ITEM = '[role="menu"][data-anchor-side]:not([data-context-menu]) button[role="menuitem"]';
+
+    // DSH 0.2.2-rc.5 gives each native MenuItem the workspace ID as its
+    // React key, but does not forward it to the DOM. Check the folder item
+    // and its WorkspacePickFlow owner before using that key.
+    function nativeMenuWorkspacePath(button, workspacesById) {
+      const fiberKey = Object.keys(button).find((key) => key.startsWith('__reactFiber$'));
+      if (fiberKey === undefined) return undefined;
+      let workspace;
+      for (let fiber = button[fiberKey]; fiber != null; fiber = fiber.return) {
+        const props = fiber.memoizedProps;
+        if (props?.icon?.type === IconFolderCloseRegular && fiber.key !== null) {
+          workspace = workspacesById.get(fiber.key);
+          if (workspace === undefined) return undefined;
+        }
+        if (workspace && typeof props?.renderDirectoryFlow === 'function'
+          && typeof props.useDirectoryFlow === 'function' && typeof props.createWorkspace === 'function') {
+          return workspace.path;
+        }
+      }
+      return undefined;
+    }
+
+    function syncNativeWorkspaceMenu(workspacesById, artwork) {
+      const buttons = new Set(document.querySelectorAll(NATIVE_MENU_ITEM));
+      for (const [button, entry] of artwork) {
+        if (!buttons.has(button)) {
+          entry.image.remove();
+          artwork.delete(button);
+        }
+      }
+      for (const button of buttons) {
+        const path = nativeMenuWorkspacePath(button, workspacesById);
+        const icon = button.querySelector(':scope > span:first-child[aria-hidden="true"]:has(> svg)');
+        const previous = artwork.get(button);
+        if (previous && previous.path === path && previous.image.parentElement === icon) continue;
+        previous?.image.remove();
+        artwork.delete(button);
+        if (!path || icon === null) continue;
+
+        const image = document.createElement('img');
+        image.alt = '';
+        image.draggable = false;
+        image.className = 'dsh-native-workspace-artwork';
+        image.addEventListener('load', () => { image.dataset.loaded = ''; }, { once: true });
+        image.src = iconUrl(path);
+        artwork.set(button, { path, image });
+        icon.appendChild(image);
+      }
+    }
 
     /**
      * The stylesheet.
@@ -156,6 +206,15 @@ window.__ModuleLoader__.load({
      * holds a status marker it moves to the end and regains its width there.
      */
     const STYLESHEET = `
+.dsh-native-workspace-artwork {
+  display: none;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.dsh-native-workspace-artwork[data-loaded] { display: block; }
+span:has(> .dsh-native-workspace-artwork[data-loaded]) > svg { display: none; }
+
 ${SIDEBAR_SIZE} {
   grid-template-columns: var(--dsh-sidebar-width) var(--dsh-sidebar-other-tracks) !important;
 }
@@ -544,6 +603,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
         ctx.effect(() => {
           /** The signature last written to each row (weak: rows may unmount). */
           const written = new WeakMap();
+          const nativeMenuArtwork = new Map();
           /**
            * Artwork results, keyed by project path (and `session\0<id>`), each an
            * entry `{ promise, settledAt, ok }`.
@@ -734,6 +794,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
             const byWorkspaceId = new Map(
               workspaces.items.map((item) => [String(item.workspaceId), item]),
             );
+            syncNativeWorkspaceMenu(byWorkspaceId, nativeMenuArtwork);
             for (const row of document.querySelectorAll(WORKSPACE_ROW)) {
               const workspaceId = (row.getAttribute('data-row-key') ?? '').slice('workspace:'.length);
               const projectPath = byWorkspaceId.get(workspaceId)?.path;
@@ -808,6 +869,8 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
             observer.disconnect();
             stopSessions();
             stopWorkspaces();
+            for (const { image } of nativeMenuArtwork.values()) image.remove();
+            nativeMenuArtwork.clear();
             for (const row of document.querySelectorAll(ROW)) clearRow(row);
             for (const row of document.querySelectorAll(WORKSPACE_ROW)) {
               row.removeAttribute(WORKSPACE_ARTWORK);

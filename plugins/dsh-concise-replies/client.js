@@ -8,38 +8,28 @@ window.__ModuleLoader__.load({
     const NS = 'concise-reply-outcomes';
     const TODO_WRITE = 'concise-replies-todo-write';
     const STEP_TODO = 'concise-replies-step-todo';
-    // Status markers are drawn as inline SVG (no text glyphs), so they render
-    // crisply and inherit `currentColor` from the marker's status color.
     const SVG_NS = 'http://www.w3.org/2000/svg';
-    function todoStatusIcon(status) {
-      const common = {
-        width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none',
-        xmlns: SVG_NS, 'aria-hidden': 'true', focusable: 'false',
-        style: { display: 'block' },
-      };
-      if (status === 'completed') {
-        return h('svg', common,
-          h('path', {
-            d: 'M3.5 8.5 L6.5 11.5 L12.5 4.5',
-            stroke: 'currentColor', 'stroke-width': 1.7,
-            'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-          }));
-      }
-      if (status === 'in_progress') {
-        // Half-filled ring: the shell circle plus a filled 180° wedge arc.
-        return h('svg', common,
-          h('circle', {
-            cx: 8, cy: 8, r: 6, stroke: 'currentColor', 'stroke-width': 1.5, 'fill': 'none',
-          }),
-          h('path', {
-            d: 'M8 2 A6 6 0 0 1 8 14 Z', fill: 'currentColor',
-          }));
-      }
-      // pending: an empty ring.
-      return h('svg', common,
-        h('circle', {
-          cx: 8, cy: 8, r: 6, stroke: 'currentColor', 'stroke-width': 1.5, 'fill': 'none',
-        }));
+    function TodoStatusMarker({ status, label }) {
+      const gradientId = React.useId();
+      const completed = status === 'completed';
+      const running = status === 'in_progress';
+      return h('svg', {
+        viewBox: '0 0 16 16', xmlns: SVG_NS, focusable: 'false',
+        role: 'img', 'aria-label': label, 'data-dsh-todo-marker': '',
+      },
+      running && h('defs', null, h('linearGradient', { id: gradientId, x1: '0%', y1: '20%', x2: '85%', y2: '100%' },
+        h('stop', { offset: '10%', stopColor: 'var(--dsh-todo-track)' }),
+        h('stop', { offset: '100%', stopColor: 'var(--dsh-todo-highlight)' }))),
+      h('circle', {
+        cx: 8, cy: 8, r: completed ? 8 : 7.15,
+        fill: completed ? 'var(--dsh-todo-done)' : 'none',
+        stroke: running ? `url(#${gradientId})` : 'var(--dsh-todo-track)',
+        strokeWidth: completed ? 0 : 1.7,
+      }),
+      completed && h('path', {
+        d: 'M4.7 8.4 L6.8 10.5 L11.4 5.5', fill: 'none', stroke: '#fff',
+        strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }));
     }
     /**
      * The marker that opens the waiting card: the same speech bubble the
@@ -60,12 +50,14 @@ window.__ModuleLoader__.load({
     }
 
     const dismissedNextTasks = new Set();
-    const EMPTY_SOURCE = { subscribe: () => () => {}, getSnapshot: () => undefined };
-    const ACTIVITY_STAGE = {
-      context: 'context', read: 'read', readImage: 'read', search: 'read',
-      write: 'edit', edit: 'edit', commands: 'command', code: 'command',
-      webSearch: 'research', webFetch: 'research', subagents: 'delegate',
-      plan: 'plan', questions: 'work', tools: 'work',
+    const TOOL_STAGE = {
+      read: 'read', read_image: 'read', grep: 'search', glob: 'search',
+      write: 'edit', edit: 'edit', apply_patch: 'edit',
+      bash: 'command', pwsh: 'command', exec_command: 'command', write_stdin: 'command', run_code: 'command',
+      job_output: 'waitCommand', job_kill: 'stopCommand',
+      web_search: 'research', web_fetch: 'research', subagent: 'delegate',
+      todo_write: 'plan', create_goal: 'plan', update_goal: 'plan', get_goal: 'plan',
+      ask_user_question: 'questionTool', request_user_input: 'questionTool',
     };
     const PENDING_STAGE = { approval: 'approval', question: 'question', 'plan-review': 'review' };
     const PROCESS_ROWS = ':is([data-step-process], [data-chat-flow-kind="tool-call"], [data-chat-flow-kind="context"],'
@@ -110,7 +102,16 @@ window.__ModuleLoader__.load({
   -webkit-mask-image: linear-gradient(105deg, transparent 0%, black 34% 66%, transparent 100%);
   mask-image: linear-gradient(105deg, transparent 0%, black 34% 66%, transparent 100%);
 }
-[data-dsh-execution-live] { min-inline-size: 0; max-inline-size: 100%; }
+[data-dsh-execution-live] {
+  flex-basis: 100%;
+  min-inline-size: 0;
+  max-inline-size: min(100%, 76ch);
+}
+[data-dsh-execution-operation] {
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
 /* Waiting is the reader's turn to act, not process output: it takes the same
    bordered card as an answered question, its icon in the warning tone. */
 [data-dsh-waiting-card] {
@@ -144,51 +145,81 @@ window.__ModuleLoader__.load({
 [data-dsh-execution-time] { font-variant-numeric: tabular-nums; }
 [data-dsh-native-task-titles] [data-dsh-execution-time] { display: none; }
 [data-dsh-turn-todos] {
+  --dsh-todo-size: 1.3em;
+  --dsh-todo-marker-offset: 0.1em;
+  --dsh-todo-done: #3988c8;
+  --dsh-todo-track: color-mix(in srgb, var(--dsw-alias-label-primary) 25%, transparent);
+  --dsh-todo-highlight: color-mix(in srgb, var(--dsw-alias-label-primary) 72%, transparent);
   flex-basis: 100%;
   min-inline-size: 0;
   max-inline-size: 76ch;
-  color: var(--dsw-alias-label-secondary);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: 1.6;
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
-[data-dsh-todo-count] { margin-block-end: 4px; }
+[data-dsh-todo-count] {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 [data-dsh-turn-todos] > ul {
-  display: grid;
-  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-[data-dsh-turn-todos] li {
+[data-dsh-turn-todos] > ul > li {
+  position: relative;
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  column-gap: var(--dsw-spacing-sm, 8px);
+  grid-template-columns: var(--dsh-todo-size) minmax(0, 1fr);
+  column-gap: 0.6em;
+  align-items: start;
 }
-[data-dsh-turn-todos] li[data-current] > [data-dsh-todo-title] {
-  color: var(--dsw-alias-label-primary);
-  font-weight: 500;
+[data-dsh-turn-todos] > ul > li:not(:last-child) { padding-block-end: 0.85em; }
+[data-dsh-turn-todos] > ul > li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-block-start: calc(var(--dsh-todo-marker-offset) + var(--dsh-todo-size));
+  inset-block-end: calc(-1 * var(--dsh-todo-marker-offset));
+  inset-inline-start: calc((var(--dsh-todo-size) - 1px) / 2);
+  border-inline-start: 1px dashed var(--dsh-todo-track);
+  pointer-events: none;
+}
+[data-dsh-turn-todos] [data-dsh-todo-status="completed"]:has(+ [data-dsh-todo-status="completed"])::before {
+  border-inline-start: 1px solid var(--dsh-todo-done);
 }
 [data-dsh-todo-detail] {
   grid-column: 2;
-  margin: 2px 0 6px;
+  min-inline-size: 0;
+  margin-block-start: 0.2em;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.6;
 }
 [data-dsh-todo-detail] [data-dsh-execution-stage] {
   min-block-size: auto;
   padding: 0;
+  font-size: 0.92em;
 }
 [data-dsh-todo-detail] [data-dsh-execution-update] { margin: 4px 0 0; }
-[data-dsh-todo-marker] {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  block-size: 1.6em;
-  line-height: 1.6;
+svg[data-dsh-todo-marker] {
+  display: block;
+  inline-size: var(--dsh-todo-size);
+  block-size: var(--dsh-todo-size);
+  margin-block-start: var(--dsh-todo-marker-offset);
 }
-[data-dsh-todo-marker] > svg { inline-size: 14px; block-size: 14px; }
-[data-dsh-todo-marker="completed"] { color: var(--dsw-alias-state-success-primary); }
-[data-dsh-todo-marker="in_progress"] { color: var(--dsw-alias-brand-primary); }
-[data-dsh-todo-marker="pending"] { color: var(--dsw-alias-state-idle-primary); }
+[data-dsh-todo-status="in_progress"] > [data-dsh-todo-marker] {
+  animation: dsh-todo-spin 1.4s linear infinite;
+}
+[data-dsh-todo-status="in_progress"]:has([data-dsh-stage-waiting]) > [data-dsh-todo-marker] {
+  animation-play-state: paused;
+}
+@keyframes dsh-todo-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  [data-dsh-todo-status="in_progress"] > [data-dsh-todo-marker] { animation: none; }
+}
 
 [data-dsh-next-task-visible] [data-composer-placeholder] { visibility: hidden; }
 /* Let the suggestion and editor share a row so wrapping expands the input only as needed. */
@@ -326,93 +357,118 @@ window.__ModuleLoader__.load({
         h('span', { className: 'dsh-nt-text' }, hint.text)), dom.target));
     }
 
-    function latestGroupSource(snapshot, turnNumber) {
-      const view = snapshot.views.grouped('chat');
-      if (!view) return EMPTY_SOURCE;
-      for (let index = view.entries.length - 1; index >= 0; index--) {
-        const entry = view.entries[index];
-        if (entry.kind !== 'group') continue;
-        const source = view.groupSource(entry.key);
-        const turn = source.getSnapshot()?.data.turn;
-        if (turn === turnNumber) return source;
-        if (turn !== undefined && turn < turnNumber) break;
-      }
-      return EMPTY_SOURCE;
-    }
-
     function useTurnNodes(useChat, turn, kind) {
       const source = useChat(snapshot => snapshot.nodes.turnDataSource(turn, kind));
       return useSyncExternalStore(source.subscribe, source.getSnapshot);
     }
 
-    function latestPublicProgress(steps, currentStep, firstStep) {
-      for (let index = steps.length - 1; index >= 0; index--) {
-        const { status, step, blocks } = steps[index];
-        if (step < firstStep) break;
-        if (status !== 'settled') continue;
-        // A tool call or a later step confirms this text is an interim reply.
-        if (!(step < currentStep) && !blocks.some(block => block.kind === 'tool-call')) continue;
-        const text = blocks.filter(block => block.kind === 'text')
-          .map(block => block.text.trim()).filter(Boolean).join('\n\n');
-        if (text) return text;
+    function liveTool(calls, step) {
+      let latest;
+      function visit(call, parentStep) {
+        const ownStep = call.parentCallId && call.step === 0 ? parentStep : call.step ?? parentStep;
+        if ((call.phase === 'preparing' || call.phase === 'start')
+          && (step === undefined || ownStep === undefined || ownStep === step)
+          && (!latest || call.time >= latest.time)) latest = call;
+        for (const child of call.subCalls ?? []) visit(child, ownStep);
       }
-      return undefined;
+      for (const { root } of calls) visit(root);
+      return latest;
     }
 
-    function firstActiveStep(steps, content) {
-      let first;
-      for (let index = steps.length - 1; index >= 0; index--) {
-        const step = steps[index];
-        if (step.data.get(STEP_TODO) !== content) break;
-        first = step.step;
-      }
-      return first;
+    function toolStage(name) {
+      if (Object.hasOwn(TOOL_STAGE, name)) return TOOL_STAGE[name];
+      if (name.startsWith('terminal_')) return 'command';
+      if (name.startsWith('subagent_')) return 'delegate';
+      if (name.endsWith('_inspect')) return 'search';
+      if (/(?:^|__)(?:browser|playwright|computer_use)(?:_|$)/u.test(name)) return 'browser';
+      return 'tool';
     }
 
-    function ExecutionStage({ turn, timelineSteps, todos, useChat, useConversation, pending, hasQuestion, t }) {
-      const group = useConversation(snapshot => latestGroupSource(snapshot, turn));
-      const summary = useSyncExternalStore(group.subscribe, group.getSnapshot)?.data.summary;
-      const retry = useTurnNodes(useChat, turn, 'model-retry').at(-1)?.current.retryState === 'scheduled';
+    function shortText(text) {
+      return text?.replace(/\s+/gu, ' ').trim() ?? '';
+    }
+
+    function toolDetail(tool, phase) {
+      const prefix = (key, length = 120) => tool.args?.textPrefix(key, length);
+      const description = shortText(prefix('description') || prefix('title') || prefix('task_name'));
+      if (description) return description;
+
+      if (phase === 'read' || phase === 'edit' || phase === 'search') {
+        const patchPath = tool.name === 'apply_patch'
+          ? /^\*\*\* (?:Add|Update|Delete) File: ([^\r\n]+)/mu.exec(prefix('input', 512) ?? '')?.[1]
+          : undefined;
+        const path = tool.args?.value('file_path') || tool.args?.value('path') || patchPath;
+        if (typeof path === 'string') return shortText(path.split(/[\\/]/u).filter(Boolean).at(-1)).slice(0, 120);
+      }
+      if (phase === 'research') {
+        const address = prefix('url', 512);
+        const url = address && URL.canParse(address) ? new URL(address) : undefined;
+        if (url?.protocol === 'https:' || url?.protocol === 'http:') return url.hostname;
+      }
+      return phase === 'tool' ? shortText(tool.name).slice(0, 120) : '';
+    }
+
+    function publicPreview(block) {
+      if (block?.kind !== 'text') return '';
+      const latest = shortText(block.text.trim().split(/\n[\t ]*\n/u).at(-1));
+      const characters = Array.from(latest);
+      return characters.length <= 180 ? latest : `…${characters.slice(-179).join('').trimStart()}`;
+    }
+
+    function currentExecution({ calls, step, stepClosed, assistant, retry, hasContext, pending, hasQuestion }) {
+      const waiting = PENDING_STAGE[pending] ?? (hasQuestion ? 'question' : undefined);
+      if (waiting) return { phase: waiting, waiting: true };
+      if (retry?.retryState === 'scheduled' && (step === undefined || retry.step === step)) return { phase: 'retry' };
+
+      const tool = liveTool(calls, step);
+      if (tool) {
+        const activity = toolStage(tool.name);
+        return { phase: tool.phase === 'preparing' ? 'prepareTool' : activity, operation: toolDetail(tool, activity) };
+      }
+
+      const block = assistant?.status !== 'interrupted' ? assistant?.blocks.at(-1) : undefined;
+      if (block?.kind === 'tool-call') {
+        const result = calls.find(({ root }) => root.callId === block.callId && root.kind === 'tool-result')?.root;
+        if (!result) return { phase: stepClosed ? 'analyze' : 'prepareTool' };
+        return { phase: result.isError ? 'toolError' : 'result', operation: toolDetail(result, toolStage(result.name)) };
+      }
+      const preview = stepClosed ? '' : publicPreview(block);
+      if (preview || (!stepClosed && block?.kind === 'image')) return { phase: 'reply', preview };
+      if (step !== undefined) return { phase: 'analyze' };
+      return { phase: hasContext ? 'context' : 'prepare' };
+    }
+
+    function ExecutionStage({ turn, timelineSteps, todos, calls, useChat, pending, hasQuestion, t }) {
+      const retry = useTurnNodes(useChat, turn, 'model-retry').at(-1)?.current;
       const steps = useTurnNodes(useChat, turn, 'assistant-step');
       const assistant = steps.at(-1);
+      const hasContext = useTurnNodes(useChat, turn, 'context').length > 0;
       const active = todos?.find(item => item.status === 'in_progress')?.content;
-      const currentStep = timelineSteps.at(-1)?.step;
-      const firstStep = active ? firstActiveStep(timelineSteps, active) ?? Infinity : 0;
-      const update = !todos || active ? latestPublicProgress(steps, currentStep, firstStep) : undefined;
-      const writing = assistant?.status === 'running' && assistant.blocks.some(block =>
-        (block.kind === 'text' && block.text.trim() !== '') || block.kind === 'image');
-      const phase = PENDING_STAGE[pending] ?? (hasQuestion ? 'question' : undefined)
-        ?? (retry ? 'retry' : ACTIVITY_STAGE[summary?.running])
-        ?? (writing ? 'reply' : undefined)
-        ?? (summary?.counts[0]?.kind === 'context' ? 'context' : undefined)
-        ?? (summary || assistant ? 'work' : 'prepare');
-      const immediate = Boolean(PENDING_STAGE[pending]) || hasQuestion || retry;
-      const [displayed, setDisplayed] = React.useState(phase);
-      React.useEffect(() => {
-        if (displayed === phase) return undefined;
-        const timer = setTimeout(() => setDisplayed(phase), immediate ? 0 : 200);
-        return () => clearTimeout(timer);
-      }, [phase, immediate, displayed]);
-      const visiblePhase = immediate ? phase : displayed;
-      const waiting = visiblePhase === 'approval' || visiblePhase === 'question' || visiblePhase === 'review';
+      const latestStep = timelineSteps.at(-1);
+      const step = assistant && assistant.step >= (latestStep?.step ?? -Infinity) ? assistant.step : latestStep?.step;
+      const assistantMatchesTodo = !active || latestStep?.step !== step || latestStep?.data.get(STEP_TODO) === active;
+      const { phase, operation, preview, waiting } = currentExecution({
+        calls, step, stepClosed: latestStep?.step === step && latestStep?.status === 'closed',
+        assistant: assistant?.step === step && assistantMatchesTodo ? assistant : undefined,
+        retry, hasContext, pending, hasQuestion,
+      });
       // The stage label carries the animation itself: the native shimmer sweep
       // replaces the running spinner, so no separate loading glyph competes with it.
-      const live = h(React.Fragment, null,
-        h('span', {
-          'data-dsh-execution-stage': visiblePhase,
-          'data-dsh-stage-waiting': waiting ? '' : undefined,
-        },
-        h(TextShimmer, { active: !waiting }, t('stage.' + visiblePhase))),
-        update && h('p', { 'data-dsh-execution-update': '' }, update));
+      const label = h('span', {
+        'data-dsh-execution-stage': phase,
+        'data-dsh-stage-waiting': waiting ? '' : undefined,
+      }, h(TextShimmer, { active: !waiting }, t('stage.' + phase)));
       // A waiting Turn asks the reader to act, so it takes the bordered card and
       // bubble icon of the answered-question surface instead of a process row.
-      const detail = waiting
-        ? h('div', {
-          'data-dsh-waiting-card': '', role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-live': '',
-        },
-        h(WaitingIcon),
-        h('div', { 'data-dsh-waiting-body': '' }, live))
-        : h('div', { role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-live': '' }, live);
+      const detail = h('div', {
+        'data-dsh-execution-live': '',
+        'data-dsh-waiting-card': waiting ? '' : undefined,
+      },
+      waiting && h(WaitingIcon),
+      h('div', { 'data-dsh-waiting-body': waiting ? '' : undefined },
+        h('div', { role: 'status', 'aria-atomic': 'true' }, label),
+        operation && h('p', { 'data-dsh-execution-operation': '' }, operation),
+        preview && h('p', { 'data-dsh-execution-update': '' }, preview)));
       return h(React.Fragment, null,
         todos && h(TodoChecklist, { todos, active, detail, t }),
         !active && detail);
@@ -485,16 +541,15 @@ window.__ModuleLoader__.load({
         h('div', { 'data-dsh-todo-count': '' }, t('todo.progress', { done, total: todos.length })),
         h('ul', { role: 'list' }, todos.map(({ content, status }) => {
           const current = content === active;
-          return h('li', { key: content, 'data-current': current ? '' : undefined, 'aria-current': current ? 'step' : undefined },
-            h('span', { role: 'img', 'aria-label': t('todo.' + status), 'data-dsh-todo-marker': status },
-              todoStatusIcon(status)),
+          return h('li', { key: content, 'data-dsh-todo-status': status, 'aria-current': current ? 'step' : undefined },
+            h(TodoStatusMarker, { status, label: t('todo.' + status) }),
             h('span', { 'data-dsh-todo-title': '' }, content),
             current && h('div', { 'data-dsh-todo-detail': '' }, detail));
         })));
     }
 
     function ExecutionSummary({
-      node, useChat, useConversation, useSessionStatus, useProjection, sessionId, inspectCall, reopenQuestion, t,
+      node, useChat, useSessionStatus, useProjection, sessionId, inspectCall, reopenQuestion, t,
     }) {
       const turnNumber = node.data.turn;
       const turn = useChat(snapshot => snapshot.timeline.turns.get(turnNumber));
@@ -536,15 +591,14 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
 
       return h('div', {
         'data-dsh-execution-seat': id,
-        'data-quiet': !showingStage && !todos && !canReopen && recordedCall === undefined ? '' : undefined,
+        'data-quiet': !showingStage && !canReopen && recordedCall === undefined ? '' : undefined,
       },
       h('style', null, styles),
       showingStage && h(ExecutionStage, {
-        turn: turnNumber, timelineSteps: turn.steps, todos, useChat, useConversation,
+        turn: turnNumber, timelineSteps: turn.steps, todos, calls, useChat,
         pending: blockingPending, hasQuestion: question?.state === 'open', t,
       }),
       canReopen && h(Button, { size: 'sm', variant: 'ghost', onClick: () => reopenQuestion(question.callId) }, t('openQuestion')),
-      !showingStage && todos && h(TodoChecklist, { todos, t }),
       recordedCall !== undefined && h(ExecutionRecord, {
         callId: recordedCall, inspectCall, start: turn.start?.time, end: turn.end?.time, t,
       }));
@@ -585,15 +639,24 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
               unknown: '任务提前结束，结果尚未确认。',
               'stage.prepare': '正在准备任务',
               'stage.context': '正在准备任务上下文',
+              'stage.analyze': '正在分析当前步骤',
               'stage.read': '正在查看相关资料',
+              'stage.search': '正在搜索相关内容',
               'stage.edit': '正在修改文件',
               'stage.command': '正在运行命令',
+              'stage.waitCommand': '正在等待后台命令',
+              'stage.stopCommand': '正在停止后台命令',
+              'stage.prepareTool': '正在准备调用工具',
+              'stage.tool': '正在执行工具',
+              'stage.result': '正在核对执行结果',
+              'stage.toolError': '正在分析工具错误',
+              'stage.browser': '正在操作浏览器',
+              'stage.questionTool': '正在整理需要确认的问题',
               'stage.research': '正在查阅网页',
               'stage.delegate': '正在处理分派的任务',
               'stage.plan': '正在整理任务计划',
               'stage.retry': '正在重试',
               'stage.reply': '正在整理回复',
-              'stage.work': '正在处理任务',
               'stage.approval': '等待你的授权',
               'stage.question': '等待你的回复',
               'stage.review': '等待你确认方案',
@@ -615,15 +678,24 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
               unknown: 'The task ended early. The result is unconfirmed.',
               'stage.prepare': 'Preparing the task',
               'stage.context': 'Preparing the task context',
+              'stage.analyze': 'Analyzing the current step',
               'stage.read': 'Reviewing relevant material',
+              'stage.search': 'Searching relevant material',
               'stage.edit': 'Updating files',
               'stage.command': 'Running commands',
+              'stage.waitCommand': 'Waiting for the background command',
+              'stage.stopCommand': 'Stopping the background command',
+              'stage.prepareTool': 'Preparing a tool call',
+              'stage.tool': 'Running a tool',
+              'stage.result': 'Reviewing the tool result',
+              'stage.toolError': 'Reviewing a tool error',
+              'stage.browser': 'Working in the browser',
+              'stage.questionTool': 'Preparing a question',
               'stage.research': 'Checking online sources',
               'stage.delegate': 'Working on delegated tasks',
               'stage.plan': 'Preparing a plan',
               'stage.retry': 'Retrying',
               'stage.reply': 'Preparing the reply',
-              'stage.work': 'Working on the task',
               'stage.approval': 'Waiting for your approval',
               'stage.question': 'Waiting for your reply',
               'stage.review': 'Waiting for your review',
@@ -651,6 +723,11 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
           document.head.append(style);
           return () => style.remove();
         }, 'concise-replies: chat styles');
+
+        // The native row contains all three transcript presentation controls.
+        ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+          name: 'settings.general.item', id: 'transcript-view', order: 12, priority: -1,
+        }, () => null));
 
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
           name: 'conversation.chat.node', key: 'turn-process', priority: -1, locale: NS,

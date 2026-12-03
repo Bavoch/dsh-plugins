@@ -3,10 +3,9 @@
  * API, and expose the rows to the Client.
  *
  * Each provider is queried at the endpoint its own desktop client uses, with the
- * sign-in already stored on this machine by the local gateway. A provider that
- * cannot answer — no stored sign-in, an expired token that will not renew, an
- * account without a plan — contributes no row at all, so the status line only
- * ever shows readings that are real.
+ * sign-in already stored on this machine by the local gateway. Codex can also
+ * use Magpie's quota snapshot and keeps an unavailable row when a signed-in
+ * account has no reading yet.
  *
  * Nothing here writes credentials back: a refreshed token is used for the request
  * in flight and then dropped.
@@ -45,8 +44,7 @@ const configDir = () => {
 };
 
 /** Sign-ins stored on this machine, from both files the gateway keeps. */
-const readLogins = async () => {
-  const dir = configDir();
+const readLogins = async (dir) => {
   const [logins, pluginAuth] = await Promise.all([
     readJson(path.join(dir, 'logins.json')),
     readJson(path.join(dir, 'plugin-auth.json')),
@@ -269,6 +267,39 @@ const renewWorkBuddy = async (auth, endpoint, domain) => {
 // Codex
 // ---------------------------------------------------------------------------
 
+const codexRow = { id: 'codex', provider: 'codex', name: 'Codex', credited: false };
+let lastCodexReading;
+
+const codexRemaining = (used) => Math.max(0, Math.min(100, 100 - used));
+
+const readMagpieCodex = async (dir, login) => {
+  if (typeof login.user !== 'string' || !login.user) return undefined;
+  const cache = await readJson(path.join(dir, 'quotas.json'));
+  const quota = cache?.[`codex/${login.user}`]?.quota;
+  const readAt = dateIso(quota?.readAt);
+  if (!readAt || !Array.isArray(quota.windows)) return undefined;
+
+  const summaryWindows = quota.windows.flatMap((window) => {
+    const used = finiteNumber(window?.used);
+    if (used === undefined) return [];
+    const name = typeof window.name === 'string' ? window.name.trim() : undefined;
+    const key = name === '5 hours' ? '5h' : name === '7 days' ? '7d' : name;
+    return [{ key, name: key === name ? name : undefined, used, remaining: codexRemaining(used), resetAt: dateIso(window.resetsAt) }];
+  });
+  if (summaryWindows.length === 0) return undefined;
+
+  const mainWindow = summaryWindows.find((window) => window.key === '5h' || window.key === '7d');
+  return {
+    ...codexRow,
+    account: login.user,
+    plan: quota.plan ?? login.plan,
+    readAt,
+    remaining: mainWindow && Math.round(mainWindow.remaining),
+    resetAt: mainWindow?.resetAt,
+    summaryWindows,
+  };
+};
+
 /** Codex's rolling rate-limit window, as a share remaining. */
 const queryCodex = async (auth) => {
   const tokens = auth?.tokens;
@@ -300,7 +331,7 @@ const queryCodex = async (auth) => {
       windows.push({
         key: windowKey,
         used,
-        remaining: used === undefined ? undefined : Math.max(0, Math.min(100, 100 - used)),
+        remaining: used === undefined ? undefined : codexRemaining(used),
         durationSeconds: finiteNumber(window.limit_window_seconds),
         resetAt: dateIso(reset === undefined ? undefined : reset * 1000)
           ?? dateIso(resetAfter === undefined ? undefined : Date.now() + resetAfter * 1000),
@@ -325,12 +356,10 @@ const queryCodex = async (auth) => {
   const reading = limits.find((limit) => limit.key === 'usage')?.windows.find((window) => window.remaining !== undefined);
   if (limits.length === 0 && !credits) return undefined;
   return {
-    id: 'codex',
-    provider: 'codex',
-    name: 'Codex',
+    ...codexRow,
     account: typeof payload?.email === 'string' ? payload.email : undefined,
     plan: typeof payload?.plan_type === 'string' ? payload.plan_type : undefined,
-    credited: false,
+    readAt: new Date().toISOString(),
     remaining: reading?.remaining === undefined ? undefined : Math.round(reading.remaining),
     resetAt: reading?.resetAt,
     balance: balance === undefined ? undefined : String(balance),
@@ -338,6 +367,26 @@ const queryCodex = async (auth) => {
     unlimitedCredits: typeof credits?.unlimited === 'boolean' ? credits.unlimited : undefined,
     limits,
   };
+};
+
+const collectCodex = async (dir, login) => {
+  if (!login) {
+    lastCodexReading = undefined;
+    return undefined;
+  }
+  const accountKey = login.id ?? login.auth?.tokens?.account_id ?? login.user;
+  const live = await settle(() => queryCodex(login.auth));
+  if (live) {
+    if (accountKey) lastCodexReading = { accountKey, row: live };
+    return live;
+  }
+
+  const cached = await readMagpieCodex(dir, login);
+  const previous = accountKey && lastCodexReading?.accountKey === accountKey ? lastCodexReading.row : undefined;
+  const fallback = previous && (!cached || previous.readAt > cached.readAt) ? previous : cached;
+  if (!fallback) return { ...codexRow, account: login.user, plan: login.plan, status: 'unavailable' };
+  if (accountKey) lastCodexReading = { accountKey, row: fallback };
+  return { ...fallback, status: 'stale' };
 };
 
 // ---------------------------------------------------------------------------
@@ -553,18 +602,19 @@ const settle = async (query) => {
  * @returns the rows, in a stable display order.
  */
 const collect = async () => {
-  const { list, pluginAuth } = await readLogins();
+  const dir = configDir();
+  const { list, pluginAuth } = await readLogins(dir);
 
   const workBuddyAuths = Object.entries(pluginAuth)
     .filter(([key, value]) => key.startsWith('workbuddy') && value?.type === 'oauth')
     .map(([key, value]) => value);
 
-  const codex = list.find((entry) => entry?.agent === 'codex')?.auth;
+  const codex = list.find((entry) => entry?.agent === 'codex');
   const antigravity = list.find((entry) => entry?.agent === 'antigravity')?.auth;
 
   const results = await Promise.all([
     ...workBuddyAuths.map((auth) => settle(() => queryWorkBuddy(auth))),
-    settle(() => queryCodex(codex)),
+    collectCodex(dir, codex),
     // Antigravity answers with one row per model pool (Gemini; Claude & GPT).
     settle(() => queryAntigravity(antigravity)),
   ]);
@@ -593,7 +643,7 @@ function apply(ctx) {
         return json({ rows: await collect() });
       } catch (error) {
         ctx.logger?.warn?.(error instanceof Error ? error : new Error(String(error)));
-        return json({ rows: [] });
+        return json({ rows: [] }, 503);
       }
     },
   }), 'quota-bar: model quota route');

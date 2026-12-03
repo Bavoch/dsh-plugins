@@ -41,24 +41,21 @@ window.__ModuleLoader__.load({
   padding-top: 9px;
   border-top: 1px solid var(--dsw-alias-border-l1);
 }
-[data-dsh-answer-inline] [data-dsh-answer-question] {
-  color: var(--dsw-alias-label-primary);
+/* Keep wrapped text in its own column, aligned with its first line. */
+[data-dsh-answer-inline] :is([data-dsh-answer-question], [data-dsh-answer-value]) {
+  display: grid;
+  grid-template-columns: 14px fit-content(50%) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 4px;
 }
 [data-dsh-answer-inline] [data-dsh-answer-label] {
   color: var(--dsw-alias-label-tertiary);
-  margin-inline-end: 4px;
 }
-/* One geometry for both lines: a 14px line icon, the label, then the text. */
-[data-dsh-answer-inline] [data-dsh-answer-icon],
-[data-dsh-answer-inline] [data-dsh-answer-ask-icon] {
+[data-dsh-answer-inline] :is([data-dsh-answer-icon], [data-dsh-answer-ask-icon]) {
   width: 14px;
   height: 14px;
-  margin-inline-end: 4px;
-  vertical-align: -2px;
+  margin-block-start: calc((24px + var(--dsh-content-font-delta, 0px) - 14px) / 2);
   color: var(--dsw-alias-label-tertiary);
-}
-[data-dsh-answer-inline] [data-dsh-answer-value] {
-  color: var(--dsw-alias-label-primary);
 }
 /* Hosted inside a task step's detail, the card keeps a little room above it. */
 [data-dsh-answer-host] { margin-block-start: 8px; }
@@ -116,11 +113,11 @@ window.__ModuleLoader__.load({
         prompt !== '' && h('div', { 'data-dsh-answer-question': '' },
           h(AskIcon),
           h('span', { 'data-dsh-answer-label': '' }, t('askLabel')),
-          prompt),
+          h('span', null, prompt)),
         h('div', { 'data-dsh-answer-value': '' },
           h(AnswerIcon),
           h('span', { 'data-dsh-answer-label': '' }, t('answerLabel')),
-          values.length === 0 ? t('skipped') : values.join('、')));
+          h('span', null, values.length === 0 ? t('skipped') : values.join('、'))));
     }
 
     /**
