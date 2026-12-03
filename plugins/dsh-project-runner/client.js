@@ -5,6 +5,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const id = 'project-runner';
     const endpoint = '/api/dsh-project-runner';
+    /** The project-icons Host route; the sidebar paints the same artwork. */
+    const iconRoute = '/api/project-icon';
     const providerId = '@local/dsh-project-runner';
     const changes = new EventTarget();
     const requestedPreviews = new WeakMap();
@@ -46,9 +48,15 @@ window.__ModuleLoader__.load({
       .dpr-head { justify-content: space-between; gap: 8px; margin-bottom: 16px; }
       .dpr-head h1 { margin: 0; font-size: 18px; line-height: 26px; }
       .dpr-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--dsw-alias-border-l1); }
-      .dpr-row { padding-block: 8px; border-bottom: 1px solid var(--dsw-alias-border-l1); overflow-wrap: anywhere; }
+      /* The icon owns its own column: everything else — title, actions, directory,
+         run command, feedback — starts on the title's edge, not under the icon. */
+      .dpr-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--dsw-alias-border-l1); overflow-wrap: anywhere; }
+      .dpr-row > :not(.dpr-row-icon) { grid-column: 2; min-width: 0; }
       .dpr-row-head { gap: 4px 12px; min-height: 32px; }
-      .dpr-row-title { flex: 1 1 8rem; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+      .dpr-row-icon { display: inline-grid; place-items: center; grid-column: 1; grid-row: 1; align-self: start; width: 32px; height: 32px; }
+      .dpr-row-icon img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 5px; }
+      .dpr-row-icon-letter { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: 13px; line-height: 1; }
+      .dpr-row-title { flex: 1 1 auto; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
       .dpr-running-dot { display: inline-block; width: 6px; height: 6px; margin-inline-start: 6px; vertical-align: middle; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
       .dpr-row-actions { justify-content: flex-end; gap: 4px 12px; margin-inline-start: auto; }
       .dpr-btn.dpr-icon-btn { box-sizing: border-box; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; }
@@ -62,7 +70,7 @@ window.__ModuleLoader__.load({
       .dpr-address { margin: 2px 0 0; }
       .dpr-address dd, .dpr-meta dd { min-width: 0; margin: 0; }
       .dpr-row-feedback { margin: 4px 0 0; }
-      @container (max-width: 350px) { .dpr-row-title { flex-basis: 4rem; } .dpr-row-actions { gap: 4px 6px; } .dpr-meta { flex-direction: column; } }
+      @container (max-width: 350px) { .dpr-row { grid-template-columns: 24px minmax(0, 1fr); column-gap: 8px; } .dpr-row-icon { width: 24px; height: 24px; margin-block-start: 4px; } .dpr-row-icon-letter { font-size: 11px; } .dpr-row-actions { gap: 4px 6px; } .dpr-meta { flex-direction: column; } }
       .dpr-btn { font: inherit; font-size: 13px; color: inherit; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 5px 10px; white-space: nowrap; cursor: pointer; }
       .dpr-btn:hover:enabled:not([aria-disabled="true"]) { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-overlay)); }
       .dpr-btn:focus-visible, .dpr-trace:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
@@ -113,6 +121,79 @@ window.__ModuleLoader__.load({
       if (!response.ok) throw new Error(value?.error ?? 'unavailable');
       if (!Array.isArray(value)) throw new Error('unavailable');
       return value;
+    }
+
+    /**
+     * The absolute URL of a project's icon.
+     *
+     * The page may live under a route that is not the site root, so the Host
+     * route is anchored to the origin it was served from. The Host answers
+     * only directories a registered Workspace owns; a project without usable
+     * artwork answers 404, which the row turns into its letter tile.
+     * @param cwd - the project's registered directory.
+     * @returns the URL to load in an `<img>`.
+     */
+    const iconUrl = (cwd) => `${window.location.origin}${iconRoute}?path=${encodeURIComponent(cwd)}`;
+
+    /** First character of a project name, used when it has no icon. */
+    const initialOf = (label) => {
+      const trimmed = typeof label === 'string' ? label.trim() : '';
+      return trimmed === '' ? '?' : Array.from(trimmed)[0].toUpperCase();
+    };
+
+    /**
+     * The six tile hues shared with the sidebar's letter avatars, so the same
+     * project reads as the same colour in both places.
+     * @type {readonly number[]}
+     */
+    const TILE_HUES = Object.freeze([210, 160, 45, 340, 265, 20]);
+
+    /**
+     * A stable tile colour for one project.
+     * @param key - the project's directory, else its title.
+     * @returns an `hsl(...)` colour string.
+     */
+    const tileColour = (key) => {
+      const text = typeof key === 'string' && key !== '' ? key : '?';
+      let hash = 0;
+      for (let i = 0; i < text.length; i += 1) {
+        hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+      }
+      return `hsl(${TILE_HUES[hash % TILE_HUES.length]} 42% 48%)`;
+    };
+
+    /**
+     * Letter colour that stays legible on a tile.
+     * @param bg - the `hsl(h s% l%)` tile colour.
+     * @returns a same-hue tint or shade with enough contrast.
+     */
+    const readableOn = (bg) => {
+      const match = /^hsl\(\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%\s*\)$/.exec(String(bg));
+      if (match === null) return 'var(--dsw-alias-label-primary)';
+      const hue = Number(match[1]);
+      return Number(match[3]) <= 55 ? `hsl(${hue} 75% 88%)` : `hsl(${hue} 70% 22%)`;
+    };
+
+    /**
+     * A project's artwork, with a letter tile when it has none.
+     *
+     * Decorative: the title beside it carries the accessible name. A failed
+     * load (no icon, or the icon route unavailable) permanently swaps to the
+     * tile for this directory instead of retrying on every poll.
+     */
+    function ProjectIcon({ project }) {
+      const [failed, setFailed] = React.useState(false);
+      if (project.cwd && !failed) {
+        return h('span', { className: 'dpr-row-icon', 'aria-hidden': true },
+          h('img', {
+            src: iconUrl(project.cwd), alt: '', loading: 'lazy', decoding: 'async', draggable: false,
+            onError: () => setFailed(true),
+          }));
+      }
+      const tile = tileColour(project.cwd || project.title);
+      return h('span', { className: 'dpr-row-icon', 'aria-hidden': true },
+        h('span', { className: 'dpr-row-icon-letter', style: { backgroundColor: tile, color: readableOn(tile), fontWeight: 600 } },
+          initialOf(project.title)));
     }
 
     function Panel({ t }) {
@@ -220,6 +301,7 @@ window.__ModuleLoader__.load({
       const preparing = state === 'starting';
       const hideState = preparing || state === 'running' || (state === 'idle' && !project.command && issue);
       return h('li', { className: 'dpr-row' },
+        h(ProjectIcon, { key: project.cwd || project.title, project }),
         h('div', { className: 'dpr-row-head' },
           h('strong', { className: 'dpr-row-title' }, project.title,
             state === 'running' && h('span', { className: 'dpr-running-dot', title: t('running'), 'aria-hidden': true })),

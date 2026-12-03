@@ -53,6 +53,51 @@ window.__ModuleLoader__.load({
       return workspaces.items.find((item) => item.sessionIds.includes(sessionId));
     }
 
+    /**
+     * The general area, exactly as DSH defines it: the Workspace the Host
+     * prepares on first use under `<Documents>/deepseek-harness`. Its directory
+     * is the durable identity; the automatic title is the fallback for a row
+     * whose path has not arrived yet.
+     */
+    const DEFAULT_WORKSPACE_TITLE = 'default-workspace';
+    const DEFAULT_WORKSPACE_SUFFIX = '/deepseek-harness/default-workspace';
+
+    /**
+     * Workspaces that carried general chats before the switch to the built-in
+     * area. DSH cannot move an existing Session between Workspaces, so their
+     * rows keep the mark while those Workspaces still exist; drop this pair
+     * once they are gone. Nothing creates or maintains them.
+     */
+    const LEGACY_CHAT_PATHS = Object.freeze(['/Documents/Chat-General', '/Documents/Chat']);
+    const LEGACY_CHAT_TITLES = Object.freeze(['通用对话', '无项目']);
+
+    /** A stored path without trailing separators or platform spelling. */
+    const normalisePath = (value) => (typeof value === 'string'
+      ? value.replace(/\\/g, '/').replace(/\/+$/, '')
+      : '');
+
+    /**
+     * Whether a directory is the general area or one of its legacy workspaces.
+     * @param path - a Workspace path or Session cwd.
+     * @returns true for the general-conversation directories.
+     */
+    const isChatPath = (path) => {
+      const normalized = normalisePath(path);
+      if (normalized === '') return false;
+      return normalized.endsWith(DEFAULT_WORKSPACE_SUFFIX)
+        || LEGACY_CHAT_PATHS.some((suffix) => normalized.endsWith(suffix));
+    };
+
+    /**
+     * Whether a Workspace is a chat area rather than a project.
+     * @param workspace - the Workspace owning the row, when known.
+     * @returns true when the row should show the DeepSeek mark.
+     */
+    const isChatWorkspace = (workspace) => workspace !== undefined
+      && ((typeof workspace.title === 'string'
+        && (workspace.title === DEFAULT_WORKSPACE_TITLE || LEGACY_CHAT_TITLES.includes(workspace.title)))
+        || isChatPath(workspace.path));
+
     function ProjectLine({ sessionId, useWorkspaces, t }) {
       const workspaces = useWorkspaces((snapshot) => snapshot);
       const workspace = workspaceForSession(workspaces, sessionId);
@@ -92,6 +137,11 @@ window.__ModuleLoader__.load({
      * by the same Host handler.
      */
     const SESSION_ROUTE = '/api/session-icon';
+    /**
+     * The DeepSeek mark used for chat workspaces that are not projects, as an
+     * alpha-only PNG so one asset paints in any theme colour.
+     */
+    const BRAND_MARK = 'data:image/png;base64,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';
     const ROW = '[role="treeitem"][data-row-key^="session:"]';
     /** One workspace (project) row; its leading cell holds the folder glyph. */
     const WORKSPACE_ROW = '[role="treeitem"][data-row-key^="workspace:"]';
@@ -213,6 +263,24 @@ ${ROW}::before {
   pointer-events: none;
   z-index: 3;
   user-select: none;
+}
+
+/* Chat workspaces are not projects, so their rows carry the DeepSeek mark in
+   place of a letter tile. The mask is alpha-only, so one asset paints in the
+   brand blue on either theme — no second file and no per-row colour. */
+${ROW}[data-rsr-brand]::before {
+  content: "";
+  border-radius: 0;
+  background-image: none;
+  background-color: #5686fe;
+  -webkit-mask-image: url("${BRAND_MARK}");
+  -webkit-mask-size: contain;
+  -webkit-mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("${BRAND_MARK}");
+  mask-size: contain;
+  mask-position: center;
+  mask-repeat: no-repeat;
 }
 
 /* The workspace (project) row already reserves a 16px folder cell at its own
@@ -547,6 +615,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
 
           /** Reset every project-icon property on one row. */
           const clearRow = (row) => {
+            row.removeAttribute('data-rsr-brand');
             row.style.removeProperty('--rsr-url');
             row.style.removeProperty('--rsr-letter');
             row.style.removeProperty('--rsr-tile-bg');
@@ -571,6 +640,10 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
           const reconcile = () => {
             const workspaces = ctx.get('workspaces').list.getSnapshot();
             const sessions = ctx.get('sessions').list.getSnapshot();
+            // A Session outside every Workspace is DSH's own "no project" case.
+            // Only trust it once the Workspace list has actually arrived, or
+            // every row would read as ungrouped during the first paint.
+            const ungroupedSettled = workspaces.phase === 'ready';
 
             for (const row of document.querySelectorAll(ROW)) {
               const sessionId = (row.getAttribute('data-row-key') ?? '').slice('session:'.length);
@@ -580,10 +653,24 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
               const projectPath = workspace?.path ?? summary?.cwd;
               const label = workspace?.title ?? summary?.title ?? sessionId;
               const hasPath = projectPath !== undefined && projectPath !== '';
-              const signature = `${sessionId}\u0000${projectPath ?? ''}\u0000${label}`;
+              const branded = isChatWorkspace(workspace) || isChatPath(projectPath)
+                || (ungroupedSettled && workspace === undefined);
+              const signature = `${sessionId}\u0000${projectPath ?? ''}\u0000${label}\u0000${branded ? 'brand' : ''}`;
 
               if (written.get(row) === signature) continue;
               written.set(row, signature);
+
+              // A chat workspace has no project to draw, so the DeepSeek mark
+              // replaces both the artwork lookup and the letter fallback.
+              if (branded) {
+                row.setAttribute('data-rsr-brand', '');
+                row.style.setProperty('--rsr-letter', '""');
+                row.style.removeProperty('--rsr-url');
+                row.style.setProperty('--rsr-tile-bg', 'transparent');
+                row.style.removeProperty('--rsr-tile-fg');
+                continue;
+              }
+              row.removeAttribute('data-rsr-brand');
 
               // A row with no known project still gets a letter tile: a freshly
               // opened project settles its Workspace a tick later, and a blank

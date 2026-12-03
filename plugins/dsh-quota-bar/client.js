@@ -197,7 +197,9 @@ window.__ModuleLoader__.load({
     };
 
     const RING_SIZE = 12;
-    const RING_STROKE = 2;
+    /* Thinner than the shipped 14px context meter: this ring sits inside a
+       dense reading line, so its stroke is a hairline rather than a gauge. */
+    const RING_STROKE = 1.25;
     const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
     const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
@@ -1033,7 +1035,7 @@ window.__ModuleLoader__.load({
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 2px;
+  gap: 0;
   min-width: 0;
   flex: 1 1 auto;
   overflow-x: auto;
@@ -1097,9 +1099,9 @@ window.__ModuleLoader__.load({
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex: none;
-  padding: 1px 8px;
+  padding: 1px 6px;
   border-radius: var(--dsw-radius-sm);
   outline: none;
   cursor: default;
@@ -1375,13 +1377,16 @@ window.__ModuleLoader__.load({
   display: none;
 }
 
-/* A thin rule between providers. */
+/* A quiet middle dot between providers, lighter than the readings it divides. */
 .dsh-quota-sep {
   flex: none;
-  width: 1px;
-  height: 10px;
-  background: var(--dsw-alias-separator-primary, var(--dsw-alias-border-l1));
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary));
+  font-size: 0.92em;
+  line-height: 1;
+  user-select: none;
 }
+
+.dsh-quota-sep::before { content: '·'; }
 
 /* Hover detail: the per-window breakdown, portalled above the line.
    Appearance only — position and visibility come from the component, which

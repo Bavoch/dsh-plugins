@@ -5,10 +5,12 @@
  * - the Codex-style clear chip: hovering the workspace chip turns its folder
  *   glyph into an ×, and clicking that × clears the project.
  *
- * "Not working in a project" resolves to the dedicated general Workspace — the
- * one titled 通用对话 (path ~/Documents/Chat-General). It is looked up by
- * title/path and never created, so repeated use is stable and mints no
- * timestamped directories.
+ * "Not working in a project" resolves to DSH's own general directory:
+ * `<Documents>/deepseek-harness/default-workspace`, the one the Workspace
+ * service prepares on a fresh install. The Host's preparation only runs while
+ * its registry is empty, so on an installed registry the same directory is
+ * registered through the ordinary create path. Either way no new folder is
+ * invented: it is the directory DSH itself uses.
  *
  * That Workspace is deliberately NOT a project: it is filtered out of the menu
  * list, never carries the checkmark, and — while the Session sits in it — the
@@ -67,19 +69,49 @@ window.__ModuleLoader__.load({
     const CSS_BROWSE_LIST = 'dsh-gsp-browse-list';
     const CSS_BROWSE_ROW = 'dsh-gsp-browse-row';
 
-    /** Title carried by the general Workspace this plugin clears to. */
-    const GENERAL_TITLE = '通用对话';
-    /** Path fallback when the Workspace was renamed but still points here. */
-    const GENERAL_PATH_SUFFIX = '/Documents/Chat-General';
+    /** Title DSH gives the general Workspace it prepares on a fresh install. */
+    const DEFAULT_WORKSPACE_TITLE = 'default-workspace';
+    /** That Workspace's directory, relative to the account's Documents folder. */
+    const DEFAULT_WORKSPACE_DIRECTORY = 'deepseek-harness/default-workspace';
+
+    /** A stored path without trailing separators or platform spelling. */
+    const normalisePath = (value) => (typeof value === 'string'
+      ? value.replace(/\\/g, '/').replace(/\/+$/, '')
+      : '');
 
     /**
-     * The general Workspace, or undefined while none exists.
+     * DSH's general Workspace, or undefined while it is not registered.
+     *
+     * The directory is the durable identity: DSH derives the automatic title
+     * from it, but a reader may have renamed the row, so the path is checked
+     * first and the untouched automatic title second.
      * @param items - Workspace summaries from the live store.
      */
     const generalWorkspace = (items) => items.find(
-      (item) => item.title === GENERAL_TITLE
-        || (typeof item.path === 'string' && item.path.endsWith(GENERAL_PATH_SUFFIX)),
+      (item) => normalisePath(item.path).endsWith(`/${DEFAULT_WORKSPACE_DIRECTORY}`)
+        || item.title === DEFAULT_WORKSPACE_TITLE,
     );
+
+    /** The Host route that resolves and prepares DSH's general directory. */
+    const GENERAL_ROUTE = '/api/general-workspace';
+
+    /**
+     * The absolute directory of DSH's general Workspace, resolved on the Host.
+     *
+     * The page cannot address the operator's Documents folder, and the desktop
+     * Host composes the native picker (whose listing primitive is not served),
+     * so the Host resolves and prepares the directory and this only reads the
+     * answer. Nothing here creates a folder; the path is DSH's own.
+     * @returns the absolute path, or undefined when the Host cannot resolve it.
+     */
+    const generalWorkspacePath = async () => {
+      const response = await fetch(`${window.location.origin}${GENERAL_ROUTE}`, {
+        credentials: 'same-origin',
+      });
+      if (!response.ok) return undefined;
+      const value = await response.json();
+      return typeof value?.path === 'string' && value.path !== '' ? value.path : undefined;
+    };
 
     /**
      * The chip element inside the hero workspace row.
@@ -215,7 +247,7 @@ window.__ModuleLoader__.load({
     function GeneralWorkspacePicker(props) {
       const {
         open, anchorRef, selectedId, onPick, onClose,
-        createWorkspace, renameWorkspace, pickDirectory, listDirectory,
+        createWorkspace, renameWorkspace, pickDirectory, listDirectory, initializeDefault,
         t, useWorkspaces,
       } = props;
 
@@ -250,11 +282,35 @@ window.__ModuleLoader__.load({
       };
 
       /**
+       * Enter the general area: DSH's own directory, registered once when the
+       * Host has not prepared it. Nothing is created here but the registration;
+       * the folder belongs to DSH.
+       */
+      const pickGeneral = async () => {
+        if (general !== undefined) { onPick(general.workspaceId); return; }
+        setBusy(true);
+        try {
+          // Fresh installs get the Host's canonical preparation, which also
+          // creates the directory when it is missing.
+          const prepared = await initializeDefault();
+          if (prepared !== undefined) { onPick(prepared.workspaceId); return; }
+          const path = await generalWorkspacePath();
+          if (path === undefined) { showError(t('error.defaultWorkspace')); return; }
+          const workspace = await createWorkspace({ path });
+          onPick(workspace.workspaceId);
+        } catch (reason) {
+          showError(reason);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      /**
        * Offer the × on the chip while a Workspace other than the general one is
        * selected. The attribute is what the stylesheet keys on; the × node
        * itself is portalled in below, once the chip element exists.
        */
-      const clearable = general !== undefined && general.workspaceId !== selectedId;
+      const clearable = selectedId !== undefined && selectedId !== general?.workspaceId;
       React.useEffect(() => {
         const chip = chipOf(anchorRef);
         if (chip === undefined) return undefined;
@@ -444,12 +500,13 @@ window.__ModuleLoader__.load({
         icon: h(IconPlusOutlineRegular, { size: 16 }),
         disabled: busy,
       }];
-      // 不在项目中工作 mirrors the chip's ×; hidden when there is nowhere to go.
-      const noProjectEntries = general === undefined ? [] : [{
+      // 不在项目中工作 mirrors the chip's ×. The general Workspace is
+      // registered on first use, so the entry exists before it does.
+      const noProjectEntries = [{
         id: NO_PROJECT,
         label: t('menu.noProject'),
         icon: h(IconCloseOutlineRegular, { size: 16 }),
-        disabled: busy || general.workspaceId === selectedId,
+        disabled: busy || selectedId === general?.workspaceId,
       }];
 
       // The general Workspace is not listed, so it must not carry the checkmark
@@ -458,7 +515,7 @@ window.__ModuleLoader__.load({
 
       const handleSelect = (id) => {
         if (id === ADD_WORKSPACE) { void startAdd(); return; }
-        if (id === NO_PROJECT) { onClose(); onPick(general.workspaceId); return; }
+        if (id === NO_PROJECT) { onClose(); void pickGeneral(); return; }
         onPick(id);
       };
 
@@ -542,9 +599,8 @@ window.__ModuleLoader__.load({
               // Own both events so the chip's own toggle never sees them.
               event.preventDefault();
               event.stopPropagation();
-              if (general === undefined) return;
               onClose();
-              onPick(general.workspaceId);
+              void pickGeneral();
             },
             onPointerDown: (event) => { event.stopPropagation(); },
           }, h(IconCloseOutlineRegular, { size: 16 })),
@@ -576,6 +632,7 @@ window.__ModuleLoader__.load({
                 'folderError.title': '无法打开文件夹',
                 'folderError.retry': '重新选择',
                 'folderError.unavailable': '目录选择器不可用，请稍后重试',
+                'error.defaultWorkspace': '无法找到默认工作区目录，请通过“添加工作区…”选择文件夹',
                 'browse.title': '选择工作区目录',
                 'browse.chooseHere': '选择此文件夹',
                 'browse.up': '上一级',
@@ -589,6 +646,7 @@ window.__ModuleLoader__.load({
                 'folderError.title': 'Couldn’t open folder',
                 'folderError.retry': 'Choose again',
                 'folderError.unavailable': 'The directory picker is unavailable. Try again later.',
+                'error.defaultWorkspace': 'Unable to locate the default workspace directory. Use Add workspace… to choose a folder.',
                 'browse.title': 'Select workspace directory',
                 'browse.chooseHere': 'Choose this folder',
                 'browse.up': 'Up',
@@ -608,6 +666,7 @@ window.__ModuleLoader__.load({
           const injected = () => ({
             createWorkspace: (input) => ctx.get('workspaces').create(input),
             renameWorkspace: (id, title) => ctx.get('workspaces').rename(id, title),
+            initializeDefault: (signal) => ctx.get('workspaces').initializeDefault(signal),
             pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
             listDirectory: (path, signal) => ctx.uiWorkspace.listDirectory(path, signal),
           });

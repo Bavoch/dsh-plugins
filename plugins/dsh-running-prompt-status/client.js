@@ -28,8 +28,6 @@ window.__ModuleLoader__.load({
     const MAIN_SCROLL = '[data-slot="main.conversation"] [data-conversation-scroll]';
     const CHAT_COLUMN = '[data-chat-flow]:not([data-step-process-content])';
     const STYLESHEET = `
-/* Keep the native transcript gutter and share the composer's width cap. */
-${MAIN_SCROLL} ${CHAT_COLUMN} { max-width: var(--dsh-composer-card-max-width); }
 ${MAIN_SCROLL} :is([data-dsh-execution-update], [data-dsh-turn-todos], [data-text-interaction-source] > :is(p, ul, ol, blockquote)) {
   max-inline-size: none !important;
 }
@@ -38,8 +36,12 @@ ${MAIN_SCROLL} :is([data-dsh-execution-update], [data-dsh-turn-todos], [data-tex
   padding-right: var(--dsh-composer-right-inset);
 }
 [data-dsh-composer-aligned-header] [data-conversation-header-corner] { margin-right: 0; }
+/* The title is as wide as the message column it sits in: --dsh-user-title-width
+   is the column's own clientWidth, published on every sync (not only while a
+   turn is paged), so the title's edges and the reply text's edges share one
+   container even when the transcript is wider than the composer's text column. */
 ${MAIN_SCROLL} [data-dsh-user-title] {
-  width: min(var(--dsh-chat-content-width), 100%) !important;
+  width: var(--dsh-user-title-width, min(var(--dsh-chat-content-width), 100%)) !important;
 }
 
 /* 标题已显示任务状态与用时；只隐藏重复提示，保留节点供实时计时读取。 */
@@ -707,6 +709,10 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
           viewport.toggleAttribute('data-dsh-turn-viewport', paging);
           root.toggleAttribute('data-dsh-turn-root', paging);
           frame.toggleAttribute('data-dsh-turn-frame', paging);
+          // Publish the message column's own width on every pass: the title must
+          // share the reply text's container, paged or not. A hidden pane reports
+          // zero; keep the previous value until it has a box again.
+          if (column.clientWidth > 0) column.style.setProperty('--dsh-user-title-width', `${column.clientWidth}px`);
           const nextHidden = new Set(pages.flatMap(page => page === selected ? [] : page.rows));
           for (const row of selected?.rows ?? []) {
             if (row.dataset.chatFlowKind === 'turn-trigger') {
@@ -735,7 +741,6 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
             const composerHeight = composer?.getBoundingClientRect().height ?? 0;
             const available = Math.max(0, Math.floor(scroller.clientHeight - composerHeight - viewportTop));
             viewport.style.setProperty('--dsh-turn-viewport-height', `${available}px`);
-            column.style.setProperty('--dsh-user-title-width', `${column.clientWidth}px`);
           }
           syncPinnedTitle();
 

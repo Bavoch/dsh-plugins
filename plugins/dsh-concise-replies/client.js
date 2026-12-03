@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const { createElement: h, useSyncExternalStore } = React;
-    const { Button, IconClockOutlineRegular, StateDot } = require('@deepseek-ai/dsh-client-ui-primitives');
+    const { Button, IconClockOutlineRegular, TextShimmer } = require('@deepseek-ai/dsh-client-ui-primitives');
     const { createPortal } = require('react-dom');
     const NS = 'concise-reply-outcomes';
     const TODO_WRITE = 'concise-replies-todo-write';
@@ -72,17 +72,17 @@ window.__ModuleLoader__.load({
 [data-dsh-execution-seat][data-quiet] { display: none; }
 [data-dsh-execution-stage] {
   display: flex;
-  align-items: baseline;
-  gap: var(--dsw-spacing-sm, 8px);
+  align-items: center;
   min-block-size: 28px;
   padding-block: 3px;
   box-sizing: border-box;
+  color: var(--dsw-alias-label-secondary);
 }
-[data-dsh-execution-stage] > [aria-hidden] { align-self: center; }
+/* Waiting for the user is not work in progress: the label stays still and takes the warning tone. */
+[data-dsh-execution-stage][data-dsh-stage-waiting] { color: var(--dsw-alias-state-warn-primary); }
 [data-dsh-execution-live] { min-inline-size: 0; max-inline-size: 100%; }
 [data-dsh-execution-update] {
   margin: 0;
-  margin-inline-start: calc(14px + var(--dsw-spacing-sm, 8px));
   max-inline-size: 76ch;
   color: var(--dsw-alias-label-primary);
   white-space: pre-line;
@@ -341,10 +341,14 @@ window.__ModuleLoader__.load({
       }, [phase, immediate, displayed]);
       const visiblePhase = immediate ? phase : displayed;
       const waiting = visiblePhase === 'approval' || visiblePhase === 'question' || visiblePhase === 'review';
+      // The stage label carries the animation itself: the native shimmer sweep
+      // replaces the running spinner, so no separate loading glyph competes with it.
       const detail = h('div', { role: 'status', 'aria-atomic': 'true', 'data-dsh-execution-live': '' },
-        h('span', { 'data-dsh-execution-stage': visiblePhase },
-          h(StateDot, { state: waiting ? 'warning' : 'ongoing', size: 14 }),
-          h('span', null, t('stage.' + visiblePhase))),
+        h('span', {
+          'data-dsh-execution-stage': visiblePhase,
+          'data-dsh-stage-waiting': waiting ? '' : undefined,
+        },
+        h(TextShimmer, { active: !waiting }, t('stage.' + visiblePhase))),
         update && h('p', { 'data-dsh-execution-update': '' }, update));
       return h(React.Fragment, null,
         todos && h(TodoChecklist, { todos, active, detail, t }),
