@@ -209,7 +209,8 @@ window.__ModuleLoader__.load({
     }
 
     function previewQuoteTitle(text, tag) {
-      return text.slice(0, 60) || tag;
+      const characters = Array.from(text || tag || '');
+      return characters.slice(0, 4).join('') + (characters.length > 4 ? '…' : '');
     }
 
     function quoteField(line, field) {
@@ -440,7 +441,8 @@ window.__ModuleLoader__.load({
           }
           const title = accessibleTitle.textContent;
           const suffix = ' ' + locator;
-          source.setAttribute(QUOTE_LABEL, title.endsWith(suffix) ? title.slice(0, -suffix.length) : title);
+          source.setAttribute(QUOTE_LABEL, readPreviewQuote(body.textContent)?.title
+            ?? previewQuoteTitle(title.endsWith(suffix) ? title.slice(0, -suffix.length) : title));
         }
       };
       const observer = new MutationObserver(sync);
