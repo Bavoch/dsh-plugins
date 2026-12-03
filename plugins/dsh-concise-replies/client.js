@@ -10,25 +10,26 @@ window.__ModuleLoader__.load({
     const STEP_TODO = 'concise-replies-step-todo';
     const SVG_NS = 'http://www.w3.org/2000/svg';
     function TodoStatusMarker({ status, label }) {
-      const gradientId = React.useId();
       const completed = status === 'completed';
       const running = status === 'in_progress';
       return h('svg', {
         viewBox: '0 0 16 16', xmlns: SVG_NS, focusable: 'false',
         role: 'img', 'aria-label': label, 'data-dsh-todo-marker': '',
       },
-      running && h('defs', null, h('linearGradient', { id: gradientId, x1: '0%', y1: '20%', x2: '85%', y2: '100%' },
-        h('stop', { offset: '10%', stopColor: 'var(--dsh-todo-track)' }),
-        h('stop', { offset: '100%', stopColor: 'var(--dsh-todo-highlight)' }))),
       h('circle', {
-        cx: 8, cy: 8, r: completed ? 8 : 7.15,
+        cx: 8, cy: 8, r: completed ? 8 : 7.1,
         fill: completed ? 'var(--dsh-todo-done)' : 'none',
-        stroke: running ? `url(#${gradientId})` : 'var(--dsh-todo-track)',
-        strokeWidth: completed ? 0 : 1.7,
+        stroke: running ? 'var(--dsh-todo-active-track)' : 'var(--dsh-todo-pending)',
+        strokeWidth: completed ? 0 : 1.35,
+      }),
+      running && h('circle', {
+        cx: 8, cy: 8, r: 7.1, pathLength: 100, fill: 'none',
+        stroke: 'var(--dsh-todo-active)', strokeWidth: 1.7, strokeLinecap: 'round',
+        strokeDasharray: '45 55', transform: 'rotate(-142 8 8)',
       }),
       completed && h('path', {
         d: 'M4.7 8.4 L6.8 10.5 L11.4 5.5', fill: 'none', stroke: '#fff',
-        strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+        strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round',
       }));
     }
     /**
@@ -56,6 +57,8 @@ window.__ModuleLoader__.load({
       bash: 'command', pwsh: 'command', exec_command: 'command', write_stdin: 'command', run_code: 'command',
       job_output: 'waitCommand', job_kill: 'stopCommand',
       web_search: 'research', web_fetch: 'research', subagent: 'delegate',
+      wait_agent: 'waitAgent', list_agents: 'delegateStatus',
+      send_message: 'delegateMessage', interrupt_agent: 'delegateStop',
       todo_write: 'plan', create_goal: 'plan', update_goal: 'plan', get_goal: 'plan',
       ask_user_question: 'questionTool', request_user_input: 'questionTool',
     };
@@ -145,11 +148,15 @@ window.__ModuleLoader__.load({
 [data-dsh-execution-time] { font-variant-numeric: tabular-nums; }
 [data-dsh-native-task-titles] [data-dsh-execution-time] { display: none; }
 [data-dsh-turn-todos] {
-  --dsh-todo-size: 1.3em;
-  --dsh-todo-marker-offset: 0.1em;
-  --dsh-todo-done: #3988c8;
-  --dsh-todo-track: color-mix(in srgb, var(--dsw-alias-label-primary) 25%, transparent);
-  --dsh-todo-highlight: color-mix(in srgb, var(--dsw-alias-label-primary) 72%, transparent);
+  --dsh-todo-column-width: 1.3em;
+  --dsh-todo-size: 1.15em;
+  --dsh-todo-marker-offset: calc((1.5em - var(--dsh-todo-size)) / 2);
+  --dsh-todo-rail-gap: 0.25em;
+  --dsh-todo-done: #3d78a5;
+  --dsh-todo-active: #367ab2;
+  --dsh-todo-rail: color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent);
+  --dsh-todo-active-track: color-mix(in srgb, var(--dsw-alias-label-primary) 15%, transparent);
+  --dsh-todo-pending: color-mix(in srgb, var(--dsw-alias-label-primary) 45%, transparent);
   flex-basis: 100%;
   min-inline-size: 0;
   max-inline-size: 76ch;
@@ -174,7 +181,7 @@ window.__ModuleLoader__.load({
 [data-dsh-turn-todos] > ul > li {
   position: relative;
   display: grid;
-  grid-template-columns: var(--dsh-todo-size) minmax(0, 1fr);
+  grid-template-columns: var(--dsh-todo-column-width) minmax(0, 1fr);
   column-gap: 0.6em;
   align-items: start;
 }
@@ -182,15 +189,19 @@ window.__ModuleLoader__.load({
 [data-dsh-turn-todos] > ul > li:not(:last-child)::before {
   content: '';
   position: absolute;
-  inset-block-start: calc(var(--dsh-todo-marker-offset) + var(--dsh-todo-size));
-  inset-block-end: calc(-1 * var(--dsh-todo-marker-offset));
-  inset-inline-start: calc((var(--dsh-todo-size) - 1px) / 2);
-  border-inline-start: 1px dashed var(--dsh-todo-track);
+  grid-column: 1 / 2;
+  inset-block-start: calc(var(--dsh-todo-marker-offset) + var(--dsh-todo-size) + var(--dsh-todo-rail-gap));
+  inset-block-end: calc(var(--dsh-todo-rail-gap) - var(--dsh-todo-marker-offset));
+  inset-inline: 0;
+  inline-size: 1px;
+  margin-inline: auto;
+  background: repeating-linear-gradient(to bottom, var(--dsh-todo-rail) 0 2px, transparent 2px 5px);
   pointer-events: none;
 }
-[data-dsh-turn-todos] [data-dsh-todo-status="completed"]:has(+ [data-dsh-todo-status="completed"])::before {
-  border-inline-start: 1px solid var(--dsh-todo-done);
+[data-dsh-turn-todos] [data-dsh-todo-status="completed"]:has(+ :is([data-dsh-todo-status="completed"], [data-dsh-todo-status="in_progress"]))::before {
+  background: var(--dsh-todo-rail);
 }
+[data-dsh-turn-todos] [aria-current="step"] > [data-dsh-todo-title] { font-weight: 600; }
 [data-dsh-todo-detail] {
   grid-column: 2;
   min-inline-size: 0;
@@ -206,6 +217,7 @@ window.__ModuleLoader__.load({
 [data-dsh-todo-detail] [data-dsh-execution-update] { margin: 4px 0 0; }
 svg[data-dsh-todo-marker] {
   display: block;
+  justify-self: center;
   inline-size: var(--dsh-todo-size);
   block-size: var(--dsh-todo-size);
   margin-block-start: var(--dsh-todo-marker-offset);
@@ -379,6 +391,7 @@ svg[data-dsh-todo-marker] {
       if (Object.hasOwn(TOOL_STAGE, name)) return TOOL_STAGE[name];
       if (name.startsWith('terminal_')) return 'command';
       if (name.startsWith('subagent_')) return 'delegate';
+      if (name.startsWith('team_task_')) return 'plan';
       if (name.endsWith('_inspect')) return 'search';
       if (/(?:^|__)(?:browser|playwright|computer_use)(?:_|$)/u.test(name)) return 'browser';
       return 'tool';
@@ -388,10 +401,36 @@ svg[data-dsh-todo-marker] {
       return text?.replace(/\s+/gu, ' ').trim() ?? '';
     }
 
-    function toolDetail(tool, phase) {
+    function messageUsesChinese(message) {
+      const text = (message?.content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n')
+        .replace(/^ {0,3}>[^\n]*/gmu, '')
+        .replace(/```[\s\S]*?(?:```|$)|`[^`\n]+`/gu, ' ');
+      const chineseRequest = Array.from(text.matchAll(/(?:(不要|别|不|无需|不必|禁止|不能)\s*)?(?:用|使用|以|请)\s*(中文|汉语|英文|英语)\s*(?:来\s*)?(?:回复|回答|汇报|展示|显示)/gu))
+        .findLast(match => !match[1]);
+      if (chineseRequest) return /^(?:中文|汉语)$/u.test(chineseRequest[2]);
+      const englishRequest = Array.from(text.matchAll(/\b(?:(do\s+not|don['’]t|never)\s+)?(?:reply|respond|answer|report)\s+in\s+(English|Chinese)\b/giu))
+        .findLast(match => !match[1]);
+      if (englishRequest) return englishRequest[2].toLowerCase() === 'chinese';
+      if (/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)) return false;
+      if (/\p{Script=Han}/u.test(text)) return true;
+      if (/\b[A-Za-z]{2,}(?:\s+[A-Za-z]{2,})+\b/u.test(text)) return false;
+      return undefined;
+    }
+
+    function progressText(text, chinese) {
+      if (!chinese || !text) return text;
+      const prose = text.replace(/`[^`]*`|https?:\/\/\S+/gu, ' ');
+      const han = prose.match(/\p{Script=Han}/gu)?.length ?? 0;
+      const latinWords = prose.match(/\b[A-Za-z]+\b/gu)?.length ?? 0;
+      return han > 0 && han >= latinWords ? text : '';
+    }
+
+    function toolDetail(tool, phase, chinese) {
       const prefix = (key, length = 120) => tool.args?.textPrefix(key, length);
-      const description = shortText(prefix('description') || prefix('title') || prefix('task_name'));
-      if (description) return description;
+      for (const key of ['description', 'title', 'task_name']) {
+        const description = progressText(shortText(prefix(key)), chinese);
+        if (description && description !== tool.name) return description;
+      }
 
       if (phase === 'read' || phase === 'edit' || phase === 'search') {
         const patchPath = tool.name === 'apply_patch'
@@ -405,7 +444,7 @@ svg[data-dsh-todo-marker] {
         const url = address && URL.canParse(address) ? new URL(address) : undefined;
         if (url?.protocol === 'https:' || url?.protocol === 'http:') return url.hostname;
       }
-      return phase === 'tool' ? shortText(tool.name).slice(0, 120) : '';
+      return '';
     }
 
     function publicPreview(block) {
@@ -415,7 +454,7 @@ svg[data-dsh-todo-marker] {
       return characters.length <= 180 ? latest : `…${characters.slice(-179).join('').trimStart()}`;
     }
 
-    function currentExecution({ calls, step, stepClosed, assistant, retry, hasContext, pending, hasQuestion }) {
+    function currentExecution({ calls, step, stepClosed, assistant, retry, hasContext, pending, hasQuestion, chinese }) {
       const waiting = PENDING_STAGE[pending] ?? (hasQuestion ? 'question' : undefined);
       if (waiting) return { phase: waiting, waiting: true };
       if (retry?.retryState === 'scheduled' && (step === undefined || retry.step === step)) return { phase: 'retry' };
@@ -423,17 +462,17 @@ svg[data-dsh-todo-marker] {
       const tool = liveTool(calls, step);
       if (tool) {
         const activity = toolStage(tool.name);
-        return { phase: tool.phase === 'preparing' ? 'prepareTool' : activity, operation: toolDetail(tool, activity) };
+        return { phase: tool.phase === 'preparing' ? 'prepareTool' : activity, operation: toolDetail(tool, activity, chinese) };
       }
 
       const block = assistant?.status !== 'interrupted' ? assistant?.blocks.at(-1) : undefined;
       if (block?.kind === 'tool-call') {
         const result = calls.find(({ root }) => root.callId === block.callId && root.kind === 'tool-result')?.root;
         if (!result) return { phase: stepClosed ? 'analyze' : 'prepareTool' };
-        return { phase: result.isError ? 'toolError' : 'result', operation: toolDetail(result, toolStage(result.name)) };
+        return { phase: result.isError ? 'toolError' : 'result', operation: toolDetail(result, toolStage(result.name), chinese) };
       }
       const preview = stepClosed ? '' : publicPreview(block);
-      if (preview || (!stepClosed && block?.kind === 'image')) return { phase: 'reply', preview };
+      if (preview || (!stepClosed && block?.kind === 'image')) return { phase: 'reply', preview: progressText(preview, chinese) };
       if (step !== undefined) return { phase: 'analyze' };
       return { phase: hasContext ? 'context' : 'prepare' };
     }
@@ -443,6 +482,12 @@ svg[data-dsh-todo-marker] {
       const steps = useTurnNodes(useChat, turn, 'assistant-step');
       const assistant = steps.at(-1);
       const hasContext = useTurnNodes(useChat, turn, 'context').length > 0;
+      const user = useTurnNodes(useChat, turn, 'user').at(-1);
+      const steering = useTurnNodes(useChat, turn, 'steering').at(-1);
+      const messageLanguage = React.useMemo(() =>
+        ((steering?.seq ?? -1) > (user?.seq ?? -1) ? messageUsesChinese(steering) : undefined)
+        ?? messageUsesChinese(user), [user, steering]);
+      const chinese = messageLanguage ?? /^zh(?:-|$)/iu.test(document.documentElement.lang);
       const active = todos?.find(item => item.status === 'in_progress')?.content;
       const latestStep = timelineSteps.at(-1);
       const step = assistant && assistant.step >= (latestStep?.step ?? -Infinity) ? assistant.step : latestStep?.step;
@@ -450,7 +495,7 @@ svg[data-dsh-todo-marker] {
       const { phase, operation, preview, waiting } = currentExecution({
         calls, step, stepClosed: latestStep?.step === step && latestStep?.status === 'closed',
         assistant: assistant?.step === step && assistantMatchesTodo ? assistant : undefined,
-        retry, hasContext, pending, hasQuestion,
+        retry, hasContext, pending, hasQuestion, chinese,
       });
       // The stage label carries the animation itself: the native shimmer sweep
       // replaces the running spinner, so no separate loading glyph competes with it.
@@ -646,14 +691,18 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
               'stage.command': '正在运行命令',
               'stage.waitCommand': '正在等待后台命令',
               'stage.stopCommand': '正在停止后台命令',
-              'stage.prepareTool': '正在准备调用工具',
-              'stage.tool': '正在执行工具',
+              'stage.prepareTool': '正在准备执行',
+              'stage.tool': '正在执行当前步骤',
               'stage.result': '正在核对执行结果',
               'stage.toolError': '正在分析工具错误',
               'stage.browser': '正在操作浏览器',
               'stage.questionTool': '正在整理需要确认的问题',
               'stage.research': '正在查阅网页',
               'stage.delegate': '正在处理分派的任务',
+              'stage.waitAgent': '正在等待子任务反馈',
+              'stage.delegateStatus': '正在查看子任务进度',
+              'stage.delegateMessage': '正在协调子任务',
+              'stage.delegateStop': '正在停止子任务',
               'stage.plan': '正在整理任务计划',
               'stage.retry': '正在重试',
               'stage.reply': '正在整理回复',
@@ -685,14 +734,18 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
               'stage.command': 'Running commands',
               'stage.waitCommand': 'Waiting for the background command',
               'stage.stopCommand': 'Stopping the background command',
-              'stage.prepareTool': 'Preparing a tool call',
-              'stage.tool': 'Running a tool',
+              'stage.prepareTool': 'Preparing the current action',
+              'stage.tool': 'Working on the current step',
               'stage.result': 'Reviewing the tool result',
               'stage.toolError': 'Reviewing a tool error',
               'stage.browser': 'Working in the browser',
               'stage.questionTool': 'Preparing a question',
               'stage.research': 'Checking online sources',
               'stage.delegate': 'Working on delegated tasks',
+              'stage.waitAgent': 'Waiting for a delegated task to respond',
+              'stage.delegateStatus': 'Checking progress on delegated tasks',
+              'stage.delegateMessage': 'Coordinating delegated tasks',
+              'stage.delegateStop': 'Stopping a delegated task',
               'stage.plan': 'Preparing a plan',
               'stage.retry': 'Retrying',
               'stage.reply': 'Preparing the reply',
