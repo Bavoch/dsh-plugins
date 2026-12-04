@@ -5,7 +5,9 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "check:release": "node scripts/check-release.mjs"
+    "check:release": "node scripts/check-release.mjs",
+    "check:streaming-replies": "node scripts/check-streaming-replies.cjs",
+    "check:turn-diff": "node scripts/check-turn-diff.mjs"
   },
   "devDependencies": {
     "playwright": "1.62.0"

@@ -1,9 +1,11 @@
 {
   "name": "@local/dsh-project-icons",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "private": true,
   "type": "module",
-  "engines": { "dsh": "0.2.2-rc.5" },
+  "engines": {
+    "dsh": "0.2.2-rc.5"
+  },
   "exports": {
     "./package.json": "./package.json",
     ".": "./index.js",

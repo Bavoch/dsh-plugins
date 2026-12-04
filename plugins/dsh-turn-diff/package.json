@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-turn-diff",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": { "dsh": "0.2.2-rc.5" },
@@ -14,6 +14,7 @@
   },
   "files": [
     "index.js",
+    "change-tracker.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",

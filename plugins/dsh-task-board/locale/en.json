@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Task board",
+    "description": "Open a dedicated task board from the sidebar. Tasks share a session within each group and run in order; groups run concurrently."
+  }
+}

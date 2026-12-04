@@ -138,12 +138,40 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-warn-primary);
 }
 [data-dsh-waiting-card] [data-dsh-waiting-body] { flex: 1; min-inline-size: 0; }
-[data-dsh-waiting-card] [data-dsh-execution-update] { margin-block-end: 0; }
-[data-dsh-execution-update] {
-  margin: 0;
+/* One progress message at a time, with a readable hold between transitions. */
+[data-dsh-reply-feed] {
+  display: grid;
+  flex-basis: 100%;
+  min-inline-size: 0;
+  inline-size: 100%;
   max-inline-size: 76ch;
-  color: var(--dsw-alias-label-primary);
-  white-space: pre-line;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.7;
+  mask-image: linear-gradient(to bottom, transparent, #000 0.3lh, #000 calc(100% - 0.3lh), transparent);
+}
+[data-dsh-reply-feed]:focus-visible { outline: 2px solid var(--dsw-alias-border-l2); outline-offset: 2px; }
+[data-dsh-reply-feed] p {
+  grid-area: 1 / 1;
+  align-self: center;
+  margin: 0;
+  padding-block: var(--dsw-spacing-xs, 4px);
+  overflow-wrap: anywhere;
+}
+[data-reply-current] { animation: dsh-reply-in 320ms ease-out both; }
+[data-reply-outgoing] { animation: dsh-reply-out 320ms ease-out both; pointer-events: none; }
+@keyframes dsh-reply-in {
+  from { opacity: 0; transform: translateY(100%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes dsh-reply-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-reply-current] { animation: none; }
+  [data-reply-outgoing] { visibility: hidden; animation: none; }
 }
 [data-dsh-execution-time] { font-variant-numeric: tabular-nums; }
 [data-dsh-native-task-titles] [data-dsh-execution-time] { display: none; }
@@ -214,7 +242,6 @@ window.__ModuleLoader__.load({
   padding: 0;
   font-size: 0.92em;
 }
-[data-dsh-todo-detail] [data-dsh-execution-update] { margin: 4px 0 0; }
 svg[data-dsh-todo-marker] {
   display: block;
   justify-self: center;
@@ -447,13 +474,6 @@ svg[data-dsh-todo-marker] {
       return '';
     }
 
-    function publicPreview(block) {
-      if (block?.kind !== 'text') return '';
-      const latest = shortText(block.text.trim().split(/\n[\t ]*\n/u).at(-1));
-      const characters = Array.from(latest);
-      return characters.length <= 180 ? latest : `…${characters.slice(-179).join('').trimStart()}`;
-    }
-
     function currentExecution({ calls, step, stepClosed, assistant, retry, hasContext, pending, hasQuestion, chinese }) {
       const waiting = PENDING_STAGE[pending] ?? (hasQuestion ? 'question' : undefined);
       if (waiting) return { phase: waiting, waiting: true };
@@ -471,8 +491,9 @@ svg[data-dsh-todo-marker] {
         if (!result) return { phase: stepClosed ? 'analyze' : 'prepareTool' };
         return { phase: result.isError ? 'toolError' : 'result', operation: toolDetail(result, toolStage(result.name), chinese) };
       }
-      const preview = stepClosed ? '' : publicPreview(block);
-      if (preview || (!stepClosed && block?.kind === 'image')) return { phase: 'reply', preview: progressText(preview, chinese) };
+      if (!stepClosed && ((block?.kind === 'text' && block.text.trim() !== '') || block?.kind === 'image')) {
+        return { phase: 'reply' };
+      }
       if (step !== undefined) return { phase: 'analyze' };
       return { phase: hasContext ? 'context' : 'prepare' };
     }
@@ -492,7 +513,7 @@ svg[data-dsh-todo-marker] {
       const latestStep = timelineSteps.at(-1);
       const step = assistant && assistant.step >= (latestStep?.step ?? -Infinity) ? assistant.step : latestStep?.step;
       const assistantMatchesTodo = !active || latestStep?.step !== step || latestStep?.data.get(STEP_TODO) === active;
-      const { phase, operation, preview, waiting } = currentExecution({
+      const { phase, operation, waiting } = currentExecution({
         calls, step, stepClosed: latestStep?.step === step && latestStep?.status === 'closed',
         assistant: assistant?.step === step && assistantMatchesTodo ? assistant : undefined,
         retry, hasContext, pending, hasQuestion, chinese,
@@ -512,11 +533,52 @@ svg[data-dsh-todo-marker] {
       waiting && h(WaitingIcon),
       h('div', { 'data-dsh-waiting-body': waiting ? '' : undefined },
         h('div', { role: 'status', 'aria-atomic': 'true' }, label),
-        operation && h('p', { 'data-dsh-execution-operation': '' }, operation),
-        preview && h('p', { 'data-dsh-execution-update': '' }, preview)));
+        operation && h('p', { 'data-dsh-execution-operation': '' }, operation)));
       return h(React.Fragment, null,
         todos && h(TodoChecklist, { todos, active, detail, t }),
         !active && detail);
+    }
+
+    function PublicReplyFeed({ steps, t }) {
+      const entries = steps.flatMap(({ step, blocks, status }) => status === 'running' ? [] : blocks.flatMap((block, blockIndex) =>
+        block.kind !== 'text' ? [] : block.text.split(/\n[\t ]*\n/u).flatMap((text, index) =>
+          text.trim() ? [{ id: `${step}:${blockIndex}:${index}`, text: text.trim() }] : [])));
+      const [index, setIndex] = React.useState(0);
+      const [hovered, setHovered] = React.useState(false);
+      const [focused, setFocused] = React.useState(false);
+      const [hidden, setHidden] = React.useState(document.hidden);
+      const paused = hovered || focused || hidden;
+      const remaining = React.useRef(4000);
+      const current = entries[index];
+      const next = index + 1 < entries.length;
+
+      React.useEffect(() => {
+        const changed = () => setHidden(document.hidden);
+        document.addEventListener('visibilitychange', changed);
+        return () => document.removeEventListener('visibilitychange', changed);
+      }, []);
+      React.useEffect(() => {
+        // New arrivals do not restart the time allotted to the current message.
+        remaining.current = Math.max(4000, Math.min(8000, Array.from(current?.text ?? '').length * 90));
+      }, [current?.id]);
+      React.useEffect(() => {
+        if (!current || paused || !next) return;
+        const started = performance.now();
+        const timer = setTimeout(() => setIndex(value => value + 1), remaining.current);
+        return () => {
+          clearTimeout(timer);
+          remaining.current = Math.max(0, remaining.current - (performance.now() - started));
+        };
+      }, [current?.id, paused, next]);
+      if (!current) return null;
+      const previous = index > 0 ? entries[index - 1] : null;
+      return h('div', {
+        'data-dsh-reply-feed': '', role: 'status', 'aria-label': t('liveReplies'), 'aria-live': 'polite', 'aria-atomic': 'true', tabIndex: 0,
+        onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false),
+        onFocus: () => setFocused(true), onBlur: () => setFocused(false),
+      },
+      previous && h('p', { key: previous.id, 'data-reply-outgoing': '', 'aria-hidden': true }, previous.text),
+      h('p', { key: current.id, 'data-reply-current': '' }, current.text));
     }
 
     function containsCall(root, callId) {
@@ -601,10 +663,10 @@ svg[data-dsh-todo-marker] {
       const latest = useChat(snapshot => snapshot.timeline.turnOrder.at(-1) === turnNumber);
       const live = latest && turn?.status === 'open';
       const todos = useProjection('todos', items => live && items?.length ? items : undefined);
-      const closingStep = turn?.status === 'closed' && turn.end?.data.reason.kind !== 'completed'
-        ? turn.steps.at(-1)?.step : undefined;
-      const reply = useChat(snapshot => answerKey(snapshot, turnNumber, node.data.answerStep ?? closingStep));
+      // A stopped step is not a final answer; keep its working prose in the trace.
+      const reply = useChat(snapshot => answerKey(snapshot, turnNumber, node.data.answerStep));
       const calls = useTurnNodes(useChat, turnNumber, 'tool-call');
+      const publicSteps = useTurnNodes(useChat, turnNumber, 'assistant-step');
       const inbox = useProjection('inbox', view => calls.length === 0 ? undefined : view);
       const question = useProjection('userQuestions', view => view?.active.findLast(({ callId }) =>
         !questionReplyQueued(inbox, callId) && calls.some(({ root }) => containsCall(root, callId))));
@@ -615,7 +677,8 @@ svg[data-dsh-todo-marker] {
       const recordedCall = turn?.status === 'closed' && typeof inspectCall === 'function' && !canReopen
         ? calls.find(({ root }) => root.call != null)?.root.callId : undefined;
       const id = React.useId();
-      // The native keyed slot owns the row. Scope visibility to its seat so parallel sessions keep their own replies.
+      // Native events remain authoritative; only the final answer owns a full
+      // transcript row. Progress stays in a single bounded feed across steps.
       const seat = ':is([data-chat-flow], [data-slot="conversation.chat.flow"]):has(> '
         + `[data-chat-flow-kind="turn-process"] [data-dsh-execution-seat=${CSS.escape(id)}])`;
       const rows = `${seat} > [data-chat-turn="${turnNumber}"]`;
@@ -624,14 +687,13 @@ svg[data-dsh-todo-marker] {
       const prose = `${rows}${replySelector} [data-text-interaction-source]`;
       const styles = `
 ${rows}${PROCESS_ROWS},
+${rows}[data-chat-group-part="reasoning"],
 ${rows}[data-chat-flow-kind="assistant-step"]${retainReply},
 ${rows}[data-chat-flow-kind="turn-process"]:has([data-dsh-execution-seat][data-quiet]),
 ${seat} > [data-chat-running] { display: none !important; }
-${replySelector ? `
 ${prose} > :where(p, ul, ol, blockquote) { max-inline-size: 76ch; }
 ${prose} p { text-wrap: pretty; }
 ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
-` : ''}
 `;
 
       return h('div', {
@@ -643,6 +705,7 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
         turn: turnNumber, timelineSteps: turn.steps, todos, calls, useChat,
         pending: blockingPending, hasQuestion: question?.state === 'open', t,
       }),
+      showingStage && h(PublicReplyFeed, { key: `${sessionId}:${turnNumber}`, steps: publicSteps, t }),
       canReopen && h(Button, { size: 'sm', variant: 'ghost', onClick: () => reopenQuestion(question.callId) }, t('openQuestion')),
       recordedCall !== undefined && h(ExecutionRecord, {
         callId: recordedCall, inspectCall, start: turn.start?.time, end: turn.end?.time, t,
@@ -677,6 +740,7 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
           const disposers = [];
           try {
             disposers.push(ctx.locale.register(NS, 'zh', {
+              liveReplies: 'AI 进展消息',
               stopped: '任务已停止，结果尚未确认。此前的操作可能已生效。',
               interrupted: '任务中断，结果尚未确认。此前的操作可能已生效。',
               failed: '任务遇到问题，结果尚未确认。此前的操作可能已生效。',
@@ -720,6 +784,7 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
               'todo.pending': '待处理',
             }));
             disposers.push(ctx.locale.register(NS, 'en', {
+              liveReplies: 'AI progress messages',
               stopped: 'The task was stopped before the result was confirmed. Earlier changes may already be in effect.',
               interrupted: 'The task was interrupted. Earlier changes may already be in effect.',
               failed: 'The task ran into a problem. Earlier changes may already be in effect.',

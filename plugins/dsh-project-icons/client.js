@@ -8,7 +8,11 @@
  *  4. Paint the same project icon into the workspace (project) row, in place of
  *     the shipped folder glyph, so a project is identified by its own artwork
  *     rather than by a generic folder.
- *  5. Show the session's project name and path in its native hover card.
+ *  5. Paint that same identity into the native workspace menu (the project
+ *     picker): artwork when the directory yields an icon, otherwise the very
+ *     letter tile — or chat mark — the session rows use, so the picker never
+ *     disagrees with the list about what a project is.
+ *  6. Show the session's project name and path in its native hover card.
  *
  * Why the icon is painted here at all: `ui-workspace` renders the row's leading
  * cell as an either/or —
@@ -152,7 +156,7 @@ window.__ModuleLoader__.load({
     // DSH 0.2.2-rc.5 gives each native MenuItem the workspace ID as its
     // React key, but does not forward it to the DOM. Check the folder item
     // and its WorkspacePickFlow owner before using that key.
-    function nativeMenuWorkspacePath(button, workspacesById) {
+    function nativeMenuWorkspace(button, workspacesById) {
       const fiberKey = Object.keys(button).find((key) => key.startsWith('__reactFiber$'));
       if (fiberKey === undefined) return undefined;
       let workspace;
@@ -164,37 +168,91 @@ window.__ModuleLoader__.load({
         }
         if (workspace && typeof props?.renderDirectoryFlow === 'function'
           && typeof props.useDirectoryFlow === 'function' && typeof props.createWorkspace === 'function') {
-          return workspace.path;
+          return workspace;
         }
       }
       return undefined;
     }
 
+    /** The last path segment of a project directory. */
+    function baseName(directory) {
+      const trimmed = String(directory ?? '').replace(/[/\\]+$/, '');
+      return trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1);
+    }
+
+    /**
+     * Paint each workspace menu entry with the same identity a session row
+     * carries: the Host's artwork when the directory yields an icon file, and
+     * otherwise the row's fallback — the coloured letter tile, or the DeepSeek
+     * mark for a chat area.
+     *
+     * The artwork alone was not enough: whenever a project had no icon file
+     * (a deleted directory, the home directory, a chat area) the route
+     * answered 404 and the shipped folder glyph stayed, so the picker claimed
+     * a different identity for the very projects the session list already
+     * showed a letter tile or the whale mark for. The fallback is painted
+     * immediately, so an entry never flickers through the folder glyph while
+     * its artwork loads.
+     *
+     * @param workspacesById - Workspaces keyed by their id.
+     * @param artwork - per-button nodes kept between passes.
+     */
     function syncNativeWorkspaceMenu(workspacesById, artwork) {
       const buttons = new Set(document.querySelectorAll(NATIVE_MENU_ITEM));
       for (const [button, entry] of artwork) {
         if (!buttons.has(button)) {
+          entry.letter.remove();
           entry.image.remove();
           artwork.delete(button);
         }
       }
       for (const button of buttons) {
-        const path = nativeMenuWorkspacePath(button, workspacesById);
+        const workspace = nativeMenuWorkspace(button, workspacesById);
         const icon = button.querySelector(':scope > span:first-child[aria-hidden="true"]:has(> svg)');
         const previous = artwork.get(button);
-        if (previous && previous.path === path && previous.image.parentElement === icon) continue;
+        if (workspace === undefined || icon === null) {
+          previous?.letter.remove();
+          previous?.image.remove();
+          artwork.delete(button);
+          continue;
+        }
+
+        const projectPath = typeof workspace.path === 'string' ? workspace.path : '';
+        const label = typeof workspace.title === 'string' && workspace.title.trim() !== ''
+          ? workspace.title.trim()
+          : baseName(projectPath);
+        const chat = isChatWorkspace(workspace);
+        // The id/title/path triple identifies the artwork; compare it instead
+        // of the Workspace object, which the catalog recreates every snapshot.
+        const signature = `${String(workspace.workspaceId)}\u0000${label}\u0000${projectPath}`;
+        if (previous && previous.signature === signature
+          && previous.letter.parentElement === icon && previous.image.parentElement === icon) continue;
+        previous?.letter.remove();
         previous?.image.remove();
         artwork.delete(button);
-        if (!path || icon === null) continue;
+
+        const letter = document.createElement('span');
+        letter.className = 'dsh-native-workspace-letter';
+        if (chat) {
+          // The whale is an alpha-only mask, so one node paints in the brand
+          // blue on either theme and no letter is drawn on top of it.
+          letter.classList.add('dsh-native-workspace-mark');
+        } else {
+          letter.textContent = initialOf(label);
+          const tile = tileColour(projectPath === '' ? label : projectPath);
+          letter.style.backgroundColor = tile;
+          letter.style.color = readableOn(tile);
+        }
 
         const image = document.createElement('img');
         image.alt = '';
         image.draggable = false;
         image.className = 'dsh-native-workspace-artwork';
         image.addEventListener('load', () => { image.dataset.loaded = ''; }, { once: true });
-        image.src = iconUrl(path);
-        artwork.set(button, { path, image });
-        icon.appendChild(image);
+        if (projectPath !== '') image.src = iconUrl(projectPath);
+
+        artwork.set(button, { signature, letter, image });
+        icon.append(letter, image);
       }
     }
 
@@ -206,14 +264,60 @@ window.__ModuleLoader__.load({
      * holds a status marker it moves to the end and regains its width there.
      */
     const STYLESHEET = `
+/* A workspace menu entry shows the project's artwork once it loads; until then
+   (and when the directory yields no icon at all) the same letter tile the
+   session rows use stands in, so the entry never falls back to a folder. */
+/* Both the artwork and the fallback are laid over the shipped glyph instead of
+   flowing beside it: the cell keeps its own box (the glyph still gives it its
+   size when that size comes from the glyph), so neither a bigger letter tile
+   nor a slow image can move the menu row. */
 .dsh-native-workspace-artwork {
   display: none;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
 .dsh-native-workspace-artwork[data-loaded] { display: block; }
-span:has(> .dsh-native-workspace-artwork[data-loaded]) > svg { display: none; }
+
+.dsh-native-workspace-letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-sizing: border-box;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
+span:has(> .dsh-native-workspace-artwork),
+span:has(> .dsh-native-workspace-letter) { position: relative; }
+
+/* A chat area is not a project: it carries the same alpha-mask whale a chat
+   row shows, painted brand blue on either theme. */
+.dsh-native-workspace-letter.dsh-native-workspace-mark {
+  border-radius: 0;
+  background-image: none;
+  background-color: #5686fe;
+  -webkit-mask-image: url("${BRAND_MARK}");
+  -webkit-mask-size: contain;
+  -webkit-mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("${BRAND_MARK}");
+  mask-size: contain;
+  mask-position: center;
+  mask-repeat: no-repeat;
+}
+
+span:has(> .dsh-native-workspace-artwork[data-loaded]) > svg,
+span:has(> .dsh-native-workspace-letter) > svg { opacity: 0; }
+span:has(> .dsh-native-workspace-artwork[data-loaded]) > .dsh-native-workspace-letter { display: none; }
 
 ${SIDEBAR_SIZE} {
   grid-template-columns: var(--dsh-sidebar-width) var(--dsh-sidebar-other-tracks) !important;

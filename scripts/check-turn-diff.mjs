@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,readFile,rm,symlink} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createChangeTracker,lineChanges,recordedOperations} from '../plugins/dsh-turn-diff/change-tracker.js';
+import {apply} from '../plugins/dsh-turn-diff/index.js';
+const exec=promisify(execFile);
+assert.deepEqual(lineChanges('a\nb\nc\n','a\nx\nc\n'),{added:1,deleted:1});
+assert.deepEqual(lineChanges('a\nb\nc\n','c\na\nb\n'),{added:1,deleted:1});
+assert.deepEqual(lineChanges('a\nb\n',''),{added:0,deleted:2});
+const root=await mkdtemp(resolve('.dsh-turn-diff-test-'));
+try{
+ const cwd=join(root,'project'),external=join(root,'outside','plugins'),profile=join(root,'desktop');
+ await Promise.all([mkdir(cwd,{recursive:true}),mkdir(external,{recursive:true}),mkdir(profile,{recursive:true})]);
+ const plugin=join(external,'preview'),store=join(profile,'.plugin-manager','turn-diff.json');
+ await mkdir(plugin);await writeFile(join(plugin,'client.js'),'one\ntwo\nthree\n');await writeFile(join(plugin,'package.json'),'{}\n');await writeFile(join(profile,'package.json'),'{"dependencies":{"preview":"link:preview"}}\n');
+ const tracker=createChangeTracker({profileDir:profile,storageFile:store});const session={id:'s1',header:{cwd}};
+ tracker.start('s1',1);
+ await tracker.around({name:'plugin_manager',arguments:{action:'remove_bundle',target:'@local/preview'},agent:{session}},async()=>writeFile(join(profile,'package.json'),'{"dependencies":{}}\n'));
+ const command=`cd ${external} && rm -rf preview`;
+ await tracker.around({name:'bash',arguments:{command},agent:{session}},async()=>{await exec('rm',['-rf',plugin]);});
+ let stats=await tracker.stats('s1',1);assert.equal(stats.total,3);assert.equal(stats.added,1);assert.equal(stats.deleted,5);assert(stats.files.some(f=>f.path.endsWith('client.js')&&f.deleted===3));
+ await tracker.end('s1');await tracker.clear();const loaded=createChangeTracker({profileDir:profile,storageFile:store});assert.equal((await loaded.stats('s1',1)).deleted,5);
+ const file=join(cwd,'existing.js');await writeFile(file,'user existing work\n');loaded.start('s1',2);const actor={name:'write',arguments:{file_path:file},agent:{session}};
+ await loaded.around(actor,async()=>writeFile(file,'changed\n'));assert.equal((await loaded.stats('s1',2)).added,1);
+ await loaded.around(actor,async()=>writeFile(file,'user existing work\n'));assert.equal((await loaded.stats('s1',2)).total,0,'restore must be net zero');
+ const fail=join(cwd,'partial.js');await assert.rejects(loaded.around({name:'write',arguments:{path:fail},agent:{session}},async()=>{await writeFile(fail,'partial\n');throw Error('stopped')}));assert.equal((await loaded.stats('s1',2)).total,1,'partial writes must survive tool failure');
+ const events=[{type:'tool/call',data:{turn:7,name:'plugin_manager',callId:'r1',arguments:JSON.stringify({action:'remove_bundle',target:'@local/preview'})}},{type:'tool/result',data:{turn:7,message:{toolCallId:'r1',isError:false,content:[{type:'text',text:JSON.stringify({changed:true,application:'applied',target:'@local/preview'})}]}}}];
+ assert.deepEqual(recordedOperations(events,7),{removedBundles:1});assert.equal(recordedOperations(events,8),null);
+ let route;const handlers=new Map();let native={total:1,added:1,deleted:1,cwd,files:[{path:'existing.js'}]};let logged=[{type:'workspace/changes',seq:9,data:{turn:3}}];
+ apply({get:key=>key==='profileContext'?{dir:profile}:key==='workspaceChanges'?{summary:()=>native}:undefined,on:(key,fn)=>handlers.set(key,fn),effect:f=>f(),logger:{warn:console.error},connection:{fetch:{register:r=>{route=r.fetch;return ()=>{}}}},sessionQuery:{readSession:async()=>({events:logged})}});
+ const request=turn=>route(new Request('http://test',{method:'POST',body:JSON.stringify({sessionId:'s1',turn})})).then(r=>r.json());
+ handlers.get('session/event')(session,{type:'turn/start',data:{turn:3}});await handlers.get('tools/execute')(actor,async()=>writeFile(file,'second change\n'));
+ stats=(await request(3)).stats;assert.equal(stats.total,1,'native and captured path counted twice');assert.equal(stats.added,1);
+ native=undefined;logged=events;assert.equal((await request(7)).stats.removedBundles,1);
+ await loaded.clear();console.log('PASS: real external directory deletion + profile change, exact line counts, restore to baseline, partial failure, persistence, native deduplication and verified historical removal.');
+}finally{await rm(root,{recursive:true,force:true})}

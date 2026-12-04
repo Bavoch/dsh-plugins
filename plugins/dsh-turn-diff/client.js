@@ -20,13 +20,18 @@ window.__ModuleLoader__.load({
 
     function renderBadge(seat, stats, t) {
       // The title plugin owns the seat and the clock. Only manage the seat's contents.
-      const text = stats === null ? t('none') : `+${stats.added} -${stats.deleted}`;
+      const known = stats != null && [stats.added, stats.deleted, stats.total].every(value => Number.isFinite(value) && value >= 0);
+      const hasLines = known && (stats.added > 0 || stats.deleted > 0);
+      const removed = known && Number.isSafeInteger(stats.removedBundles) && stats.removedBundles > 0;
+      if (!known || (!hasLines && !removed && stats.total === 0)) { seat.replaceChildren(); return; }
+      const text = hasLines ? `+${stats.added} -${stats.deleted}`
+        : removed ? t('removed', { count: stats.removedBundles }) : t('files', { count: stats.total });
       if (seat.firstElementChild?.dataset.dshTurnDiff === text) return;
       const badge = document.createElement('span');
       badge.dataset.dshTurnDiff = text;
-      const labels = stats === null
-        ? [['data-dsh-turn-diff-none', text]]
-        : [['data-dsh-turn-diff-add', `+${stats.added}`], ['data-dsh-turn-diff-del', `-${stats.deleted}`]];
+      const labels = hasLines
+        ? [['data-dsh-turn-diff-add', `+${stats.added}`], ['data-dsh-turn-diff-del', `-${stats.deleted}`]]
+        : [['data-dsh-turn-diff-none', text]];
       for (const [attribute, label] of labels) {
         const span = document.createElement('span');
         span.setAttribute(attribute, '');
@@ -102,8 +107,8 @@ window.__ModuleLoader__.load({
         }, 'turn-diff: styles');
 
         ctx.effect(() => {
-          const zh = ctx.locale.register(NS, 'zh', { none: '未修改代码' });
-          const en = ctx.locale.register(NS, 'en', { none: 'No code changes' });
+          const zh = ctx.locale.register(NS, 'zh', { files: '修改 {count} 个文件', removed: '移除 {count} 个插件' });
+          const en = ctx.locale.register(NS, 'en', { files: '{count} files changed', removed: '{count} plugins removed' });
           return () => { en(); zh(); };
         }, 'turn-diff: locales');
 

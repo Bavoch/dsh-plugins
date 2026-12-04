@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -29,11 +30,17 @@ function framePrompt(text, truncateTitleUtf8) {
 async function importRuntimePackage(specifier) {
   // Linked profile bundles live outside the application package. Resolve
   // against the running install to use its helpers and its LLM types.
-  const anchor = process.env.DSH_INSTALL_DIR
-    ? join(process.env.DSH_INSTALL_DIR, 'package.json')
-    : process.versions.electron
-      ? join(dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'package.json')
-      : process.argv[1];
+  const candidates = [];
+  if (process.env.DSH_INSTALL_DIR) candidates.push(join(process.env.DSH_INSTALL_DIR, 'package.json'));
+  if (process.versions.electron) {
+    // macOS keeps resources in Contents/Resources, while Windows and Linux
+    // place the app archive next to the executable.
+    candidates.push(join(dirname(process.execPath), '..', 'Resources', 'app.asar', 'dsh', 'package.json'));
+    candidates.push(join(dirname(process.execPath), 'resources', 'app.asar', 'dsh', 'package.json'));
+  }
+  candidates.push(process.argv[1]);
+  const anchor = candidates.find((candidate) => candidate !== undefined && existsSync(candidate));
+  if (anchor === undefined) throw new Error('Cannot locate the running dsh installation');
   return import(pathToFileURL(createRequire(anchor).resolve(specifier)).href);
 }
 
