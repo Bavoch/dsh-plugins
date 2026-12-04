@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-shared-rightbar",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Keep the right sidebar open or collapsed with the same tabs when changing sessions in a workspace.",
@@ -29,7 +29,7 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-sidebar-right"]
+      "inject": ["@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-workspace"]
     }
   }
 }

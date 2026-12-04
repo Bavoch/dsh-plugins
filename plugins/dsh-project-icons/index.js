@@ -22,8 +22,32 @@ import { icoToPng } from './ico.js';
 /** Cordis plugin name, matching the package name in the profile patch. */
 const name = '@local/dsh-project-icons';
 
-/** The icon routes use authenticated Fetch, workspace ownership, and session metadata. */
-const inject = ['connection', 'workspaceRegistry', 'sessionPersistence'];
+const inject = ['connection', 'workspaceRegistry', 'sessionPersistence', 'sessionProjections'];
+
+const stoppedSchema = {
+  parse(value) {
+    if (typeof value !== 'boolean') throw new TypeError('Expected a stopped-turn boolean');
+    return value;
+  },
+};
+
+const latestTurnStopped = {
+  key: 'projectIconsLatestTurnStopped',
+  stateVersion: 1,
+  stateSchema: stoppedSchema,
+  init: () => false,
+  apply(stopped, event) {
+    switch (event.type) {
+      case 'turn/start':
+        return false;
+      case 'turn/end':
+        return event.data.reason.kind === 'aborted' || event.data.reason.kind === 'interrupted';
+      default:
+        return stopped;
+    }
+  },
+  wire: { viewSchema: stoppedSchema, view: stopped => stopped },
+};
 
 /** Exact Fetch route served on the `/api` channel. */
 const ROUTE_PATH = '/api/project-icon';
@@ -95,10 +119,11 @@ function ownedProjectPath(registry, requested) {
 }
 
 /**
- * Plugin entry: register the authenticated icon routes.
- * @param ctx - Host context carrying connection, workspaceRegistry, and sessionPersistence.
+ * Register the sidebar status projection and authenticated icon routes.
  */
-function apply(ctx) {
+async function apply(ctx) {
+  await ctx.sessionProjections.register(latestTurnStopped);
+
   /** Discovery results by project path, so row bursts scan once per minute. */
   const discovered = new Map();
 

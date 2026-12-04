@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "独立任务看板页面：组内共享会话串行执行，任务组之间并行。",
+  "description": "按项目组织任务并按需关联上下文。",
   "engines": {
     "dsh": "0.2.2-rc.5"
   },
@@ -16,7 +16,8 @@
   },
   "files": [
     "index.js",
-    "board.js",
+    "project-tasks.js",
+    "project-context.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -41,6 +42,6 @@
     "zod": "^4.6.6"
   },
   "scripts": {
-    "test": "node --test board.test.js host.test.js"
+    "test": "node --test host.test.js project-tasks.test.js"
   }
 }

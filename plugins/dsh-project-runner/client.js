@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: '@local/dsh-project-runner',
   factory(require) {
     const React = require('react');
-    const { createPortal } = require('react-dom');
+    const { createPortal, flushSync } = require('react-dom');
     const h = React.createElement;
     const id = 'project-runner';
     const endpoint = '/api/dsh-project-runner';
@@ -25,6 +25,7 @@ window.__ModuleLoader__.load({
       unavailable: '项目运行管理不可用', unexpected: '操作失败，请重试', loadFailed: '无法读取项目，请刷新重试',
       guideTitle: '项目运行', noSessionProject: '当前会话未关联项目', preview: '打开预览', runAddress: '运行地址',
       noPreview: '未检测到可访问的本机预览地址', previewFailed: '无法打开内置浏览器',
+      waitingForPreview: '等待预览就绪…',
     };
     const en = {
       title: 'Project runner', refresh: 'Refresh', loading: 'Loading projects…', empty: 'Add a workspace from the left sidebar.',
@@ -40,6 +41,7 @@ window.__ModuleLoader__.load({
       unavailable: 'Project runner is unavailable', unexpected: 'Operation failed. Try again.', loadFailed: 'Could not load projects. Refresh and try again.',
       guideTitle: 'Run project', noSessionProject: 'This session has no workspace', preview: 'Open preview', runAddress: 'Run address',
       noPreview: 'No reachable local preview address detected', previewFailed: 'Could not open the sidebar browser',
+      waitingForPreview: 'Waiting for preview…',
     };
     const active = new Set(['starting', 'running', 'stopping']);
     const css = `
@@ -80,6 +82,8 @@ window.__ModuleLoader__.load({
       .dpr-btn:hover:enabled:not([aria-disabled="true"]) { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-overlay)); }
       .dpr-btn:focus-visible, .dpr-trace:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
       .dpr-btn:disabled, .dpr-btn[aria-disabled="true"] { opacity: .55; cursor: default; }
+      [data-dpr-native-restore] { display: none !important; }
+      .dpr-restore-feedback { display: block; max-width: 100%; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
       .dpr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .dpr-error { color: var(--dsw-alias-label-primary); }
       .dpr-trace { max-height: 7rem; overflow: auto; margin: 4px 0 0; padding: 4px 8px; border-inline-start: 2px solid var(--dsw-alias-border-l2); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
@@ -167,6 +171,158 @@ window.__ModuleLoader__.load({
       if (!response.ok) throw new Error(value?.error ?? 'unavailable');
       if (!Array.isArray(value)) throw new Error('unavailable');
       return value;
+    }
+
+    function localPreviewOrigin(address) {
+      try {
+        const url = new URL(address);
+        if (url.username || url.password || !['http:', 'https:'].includes(url.protocol)
+            || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return;
+        return url.origin.replace(url.hostname, 'localhost');
+      } catch { /* Other addresses use the native browser restore control. */ }
+    }
+
+    function savedPreviews(restoreLabel) {
+      const targets = [];
+      for (const section of document.querySelectorAll('[data-sidebar-right-session] section[aria-label]')) {
+        if (section.getAttribute('aria-label') !== restoreLabel || section.closest('[hidden], [aria-hidden="true"]')) continue;
+        const button = section.querySelector(':scope > button');
+        const address = section.querySelector(':scope > p:last-of-type')?.textContent;
+        const origin = localPreviewOrigin(address);
+        const sessionId = section.closest('[data-sidebar-right-session]').dataset.sidebarRightSession;
+        if (button && origin && sessionId) targets.push({ section, button, address, origin, sessionId });
+      }
+      return targets;
+    }
+
+    async function runSavedPreview(sessionId, signal, showStage) {
+      const read = async () => {
+        const [project] = await query(AbortSignal.any([signal, AbortSignal.timeout(8_000)]), undefined, sessionId);
+        if (!project) throw new Error('noSessionProject');
+        return project;
+      };
+      let project = await read();
+      if (!active.has(project.state)) {
+        if (!project.command) throw new Error(project.issue ?? 'noCommand');
+        try {
+          [project] = await query(AbortSignal.any([signal, AbortSignal.timeout(25_000)]), {
+            id: project.id, sessionId, action: 'run', command: project.command,
+          });
+          changes.dispatchEvent(new Event('change'));
+        } catch (error) {
+          if (error.message !== 'alreadyRunning') throw error;
+          project = await read();
+        }
+      }
+      while (project && active.has(project.state)) {
+        signal.throwIfAborted();
+        if (localPreviewOrigin(project.previewUrl)) return project.previewUrl;
+        if (project.previewUrl || project.previewUnavailable) throw new Error('noPreview');
+        showStage(project.state === 'running' ? 'waitingForPreview' : project.stage ?? project.state);
+        await new Promise(resolve => window.setTimeout(resolve, 750));
+        project = await read();
+      }
+      throw new Error(project?.issue ?? (project?.state === 'exited' ? 'noPreview' : 'failed'));
+    }
+
+    function showSavedPreview(preview, readyAddress) {
+      if (preview.button.disabled) return false;
+      if (localPreviewOrigin(readyAddress) === preview.origin) {
+        preview.button.click();
+        return true;
+      }
+      // When the dev server chooses another port, navigate through the native
+      // address bar in the same tab and keep the saved route and viewport.
+      const input = preview.section.parentElement?.parentElement?.querySelector(':scope > form input');
+      if (!input?.form || input.value !== preview.address) return false;
+      const saved = new URL(preview.address);
+      const ready = new URL(readyAddress);
+      ready.pathname = saved.pathname;
+      ready.search = saved.search;
+      ready.hash = saved.hash;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      flushSync(() => {
+        setValue.call(input, ready.href);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      input.form.requestSubmit();
+      return true;
+    }
+
+    function SavedPreviewRun({ target, restoreLabel, t }) {
+      const operation = React.useRef(null);
+      const [stage, setStage] = React.useState('');
+      const [issue, setIssue] = React.useState('');
+      React.useLayoutEffect(() => {
+        target.button.setAttribute('data-dpr-native-restore', '');
+        return () => {
+          operation.current?.abort();
+          target.button.removeAttribute('data-dpr-native-restore');
+        };
+      }, [target.button]);
+
+      async function run() {
+        if (operation.current || !target.button.isConnected) return;
+        const controller = new AbortController();
+        operation.current = controller;
+        setStage('starting');
+        setIssue('');
+        try {
+          const readyAddress = await runSavedPreview(target.sessionId, controller.signal, setStage);
+          if (controller.signal.aborted) return;
+          let opened = false;
+          for (const preview of savedPreviews(restoreLabel)) {
+            if (preview.sessionId === target.sessionId && preview.origin === target.origin) {
+              const shown = showSavedPreview(preview, readyAddress);
+              if (preview.button === target.button) opened = shown;
+            }
+          }
+          if (!opened && target.button.isConnected) setIssue('previewFailed');
+        } catch (error) {
+          if (!controller.signal.aborted) setIssue(Object.hasOwn(en, error.message) ? error.message : 'unexpected');
+        } finally {
+          operation.current = null;
+          if (!controller.signal.aborted) setStage('');
+        }
+      }
+
+      return h(React.Fragment, null,
+        h('button', {
+          className: 'dpr-btn', type: 'button', disabled: Boolean(stage), onClick: () => void run(),
+        }, t('run')),
+        stage && h('span', { className: 'dpr-restore-feedback dpr-muted', role: 'status' }, t(stage)),
+        issue && h('span', { className: 'dpr-restore-feedback dpr-error', role: 'alert' }, t(issue)));
+    }
+
+    function SavedPreviewRuns({ restoreLabel, t }) {
+      const [targets, setTargets] = React.useState([]);
+      const keys = React.useRef(new WeakMap());
+      const nextKey = React.useRef(0);
+      React.useLayoutEffect(() => {
+        let frame = 0;
+        const sync = () => {
+          frame = 0;
+          const current = savedPreviews(restoreLabel);
+          setTargets(previous => previous.length === current.length
+            && previous.every((target, index) => target.button === current[index].button
+              && target.address === current[index].address && target.sessionId === current[index].sessionId) ? previous : current);
+        };
+        const observer = new MutationObserver(() => { if (!frame) frame = requestAnimationFrame(sync); });
+        observer.observe(document.body, {
+          subtree: true, childList: true, characterData: true, attributes: true,
+          attributeFilter: ['aria-label', 'aria-hidden', 'hidden'],
+        });
+        sync();
+        return () => {
+          observer.disconnect();
+          cancelAnimationFrame(frame);
+        };
+      }, [restoreLabel]);
+      return targets.map(target => {
+        if (!keys.current.has(target.button)) keys.current.set(target.button, nextKey.current++);
+        const key = keys.current.get(target.button);
+        return createPortal(h(SavedPreviewRun, { target, restoreLabel, t, key: JSON.stringify([target.sessionId, target.address]) }), target.section, key);
+      });
     }
 
     /**
@@ -644,6 +800,10 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(id, { zh, en }), 'project-runner: locale');
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: id, locale: id }, Panel));
         const t = ctx.locale.bind(id);
+        const overlay = 'shell.overlay';
+        const browserLocale = ctx.locale.bind('sidebarBrowser');
+        ctx.slots.inject(overlay, () => ctx.slots.register({ name: overlay, id, locale: id }, () =>
+          h(SavedPreviewRuns, { t, restoreLabel: browserLocale('restore.previous') })));
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id, order: 7, locale: id, label: () => t('title'),
         }, Icon));

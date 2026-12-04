@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-project-runner",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "description": "Detect and manage development commands for registered DeepSeek Harness workspaces.",

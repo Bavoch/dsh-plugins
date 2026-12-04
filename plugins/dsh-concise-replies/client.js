@@ -138,46 +138,22 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-warn-primary);
 }
 [data-dsh-waiting-card] [data-dsh-waiting-body] { flex: 1; min-inline-size: 0; }
-/* One progress message at a time, with a readable hold between transitions. */
+/* Show public updates in order, including streaming text. */
 [data-dsh-reply-feed] {
-  display: grid;
-  flex-basis: 100%;
-  min-inline-size: 0;
-  inline-size: 100%;
-  max-inline-size: 76ch;
-  overflow: hidden;
+  flex-basis: 100%; min-inline-size: 0; inline-size: 100%; max-inline-size: 76ch;
+  max-block-size: 12em; overflow-y: auto; overflow-x: hidden;
   color: var(--dsw-alias-label-secondary);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: 1.7;
-  mask-image: linear-gradient(to bottom, transparent, #000 0.3lh, #000 calc(100% - 0.3lh), transparent);
+  font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1.7;
+  scrollbar-width: none;
 }
+[data-dsh-reply-feed]::-webkit-scrollbar { display: none; }
 [data-dsh-reply-feed]:focus-visible { outline: 2px solid var(--dsw-alias-border-l2); outline-offset: 2px; }
-[data-dsh-reply-feed] p {
-  grid-area: 1 / 1;
-  align-self: center;
-  margin: 0;
-  padding-block: var(--dsw-spacing-xs, 4px);
-  overflow-wrap: anywhere;
-}
-[data-reply-current] { animation: dsh-reply-in 320ms ease-out both; }
-[data-reply-outgoing] { animation: dsh-reply-out 320ms ease-out both; pointer-events: none; }
-@keyframes dsh-reply-in {
-  from { opacity: 0; transform: translateY(100%); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes dsh-reply-out {
-  from { opacity: 1; transform: translateY(0); }
-  to { opacity: 0; transform: translateY(-100%); }
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-reply-current] { animation: none; }
-  [data-reply-outgoing] { visibility: hidden; animation: none; }
-}
+[data-dsh-reply-feed] p { margin: 0; padding-block: var(--dsw-spacing-xs, 4px); overflow-wrap: anywhere; white-space: pre-wrap; }
 [data-dsh-execution-time] { font-variant-numeric: tabular-nums; }
 [data-dsh-native-task-titles] [data-dsh-execution-time] { display: none; }
 [data-dsh-turn-todos] {
   --dsh-todo-column-width: 1.3em;
-  --dsh-todo-size: 1.15em;
+  --dsh-todo-size: 0.95em;
   --dsh-todo-marker-offset: calc((1.5em - var(--dsh-todo-size)) / 2);
   --dsh-todo-rail-gap: 0.25em;
   --dsh-todo-done: #3d78a5;
@@ -540,45 +516,25 @@ svg[data-dsh-todo-marker] {
     }
 
     function PublicReplyFeed({ steps, t }) {
-      const entries = steps.flatMap(({ step, blocks, status }) => status === 'running' ? [] : blocks.flatMap((block, blockIndex) =>
-        block.kind !== 'text' ? [] : block.text.split(/\n[\t ]*\n/u).flatMap((text, index) =>
-          text.trim() ? [{ id: `${step}:${blockIndex}:${index}`, text: text.trim() }] : [])));
-      const [index, setIndex] = React.useState(0);
-      const [hovered, setHovered] = React.useState(false);
-      const [focused, setFocused] = React.useState(false);
-      const [hidden, setHidden] = React.useState(document.hidden);
-      const paused = hovered || focused || hidden;
-      const remaining = React.useRef(4000);
-      const current = entries[index];
-      const next = index + 1 < entries.length;
-
-      React.useEffect(() => {
-        const changed = () => setHidden(document.hidden);
-        document.addEventListener('visibilitychange', changed);
-        return () => document.removeEventListener('visibilitychange', changed);
-      }, []);
-      React.useEffect(() => {
-        // New arrivals do not restart the time allotted to the current message.
-        remaining.current = Math.max(4000, Math.min(8000, Array.from(current?.text ?? '').length * 90));
-      }, [current?.id]);
-      React.useEffect(() => {
-        if (!current || paused || !next) return;
-        const started = performance.now();
-        const timer = setTimeout(() => setIndex(value => value + 1), remaining.current);
-        return () => {
-          clearTimeout(timer);
-          remaining.current = Math.max(0, remaining.current - (performance.now() - started));
-        };
-      }, [current?.id, paused, next]);
-      if (!current) return null;
-      const previous = index > 0 ? entries[index - 1] : null;
+      const entries = steps.flatMap(({ step, blocks }) => blocks.flatMap((block, blockIndex) =>
+        block.kind === 'text' && block.text.trim()
+          ? [{ id: String(step) + ':' + blockIndex, text: block.text }] : []));
+      const feed = React.useRef(null);
+      const following = React.useRef(true);
+      const content = entries.map(entry => entry.text).join('\n');
+      React.useLayoutEffect(() => {
+        const el = feed.current;
+        if (el && following.current) el.scrollTop = el.scrollHeight;
+      }, [content]);
+      if (!entries.length) return null;
       return h('div', {
-        'data-dsh-reply-feed': '', role: 'status', 'aria-label': t('liveReplies'), 'aria-live': 'polite', 'aria-atomic': 'true', tabIndex: 0,
-        onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false),
-        onFocus: () => setFocused(true), onBlur: () => setFocused(false),
-      },
-      previous && h('p', { key: previous.id, 'data-reply-outgoing': '', 'aria-hidden': true }, previous.text),
-      h('p', { key: current.id, 'data-reply-current': '' }, current.text));
+        ref: feed, 'data-dsh-reply-feed': '', role: 'log', 'aria-label': t('liveReplies'),
+        'aria-live': 'polite', 'aria-relevant': 'additions text', tabIndex: 0,
+        onScroll: event => {
+          const el = event.currentTarget;
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        },
+      }, entries.map(entry => h('p', { key: entry.id }, entry.text)));
     }
 
     function containsCall(root, callId) {

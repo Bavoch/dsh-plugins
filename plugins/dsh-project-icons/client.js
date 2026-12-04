@@ -147,6 +147,11 @@ window.__ModuleLoader__.load({
      */
     const BRAND_MARK = 'data:image/png;base64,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';
     const ROW = '[role="treeitem"][data-row-key^="session:"]';
+    const STOPPED_PROJECTION = 'projectIconsLatestTurnStopped';
+    const STOPPED_ATTRIBUTE = 'data-rsr-stopped';
+    const STOPPED_ROW = `${ROW}:not([aria-description]):has(> :first-child[${STOPPED_ATTRIBUTE}])`
+      + ':not(:has(> :first-child [data-state]:not([data-state="done"])))';
+    const STOPPED_CELL = `${STOPPED_ROW} > :first-child`;
     /** One workspace (project) row; its leading cell holds the folder glyph. */
     const WORKSPACE_ROW = '[role="treeitem"][data-row-key^="workspace:"]';
     /** Presence marks a workspace row whose leading cell shows real artwork. */
@@ -348,7 +353,8 @@ ${ROW} > :first-child {
 }
 
 /* 1. A status marker jumps to the trailing edge of the row. */
-${ROW} > :first-child:has([data-state]) {
+${ROW} > :first-child:has([data-state]),
+${STOPPED_CELL} {
   order: 9;
   width: auto !important;
   margin-inline-start: auto !important;
@@ -359,7 +365,8 @@ ${ROW} > :first-child:has([data-state]) {
 ${ROW} > :first-child:has([data-state]) > [data-state] { flex: none; }
 
 /* 3. A row showing a non-idle status hides its relative time. */
-${ROW}:has([data-state]:not([data-state="idle"])) > :nth-child(3) { display: none !important; }
+${ROW}:has([data-state]:not([data-state="idle"])) > :nth-child(3),
+${STOPPED_ROW} > :nth-child(3) { display: none !important; }
 
 /* 4. Keep the row's trailing controls ahead of the unread dot. */
 ${ROW} > :nth-child(4) { order: 8; }
@@ -367,11 +374,11 @@ ${ROW} > :nth-child(4) { order: 8; }
 /* 5. The hover strip can replace the other status markers in place. */
 ${ROW} > :nth-child(5) { order: 10; }
 
-/* 6. Hover actions replace other status markers. Unread completion stays
-   visible after the actions, with the native status text still accessible. */
+/* 6. The unread and stopped dots remain visible beside hover actions. */
 ${ROW}:hover > :first-child:has([data-state]:not([data-state="done"])) { display: none !important; }
 ${ROW} > :first-child > [data-state="done"] { display: none; }
-${ROW} > :first-child:has(> [data-state="done"])::after {
+${ROW} > :first-child:has(> [data-state="done"])::after,
+${STOPPED_CELL}::after {
   content: "";
   width: 7px;
   height: 7px;
@@ -379,6 +386,11 @@ ${ROW} > :first-child:has(> [data-state="done"])::after {
   border-radius: 50%;
   background-color: var(--dsw-alias-brand-primary-new-colorprimary-new-color);
 }
+${STOPPED_CELL}::after {
+  content: "" / attr(${STOPPED_ATTRIBUTE});
+  background-color: var(--dsw-alias-state-error-primary);
+}
+${STOPPED_CELL} > [data-state="done"] ~ span { display: none; }
 
 /* 7. The row never shows a time label on hover either — the marker and the
    hover strip own the trailing edge, and a timestamp beside them reads as
@@ -558,9 +570,16 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
 
     function installSidebarResize(ctx) {
       const listeners = new AbortController();
+      const savedWidthKey = 'dsh.project-icons.compact-sidebar-width.v1';
+      let compactWidth;
+      try {
+        const width = Number(localStorage.getItem(savedWidthKey));
+        if (width >= SIDEBAR_MIN_WIDTH && width < 264) compactWidth = width;
+      } catch { /* The sidebar remains resizable without storage. */ }
       let sizing;
       let drag;
       let pendingFrame = 0;
+      let watchedFrame;
 
       const nativeTracks = frame => /^(\d+(?:\.\d+)?)px\s+(.+)$/.exec(frame.style.gridTemplateColumns);
       const clearWidth = frame => {
@@ -570,16 +589,11 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
         frame.style.removeProperty('--dsh-sidebar-other-tracks');
       };
       const syncWidth = () => {
-        if (!sizing) return;
-        const { frame, layout, width, nativeWidth } = sizing;
-        if (!frame.isConnected || (!drag && layout.getSnapshot().layoutInfo.sidebar !== nativeWidth)) {
-          observer.disconnect();
-          clearWidth(frame);
-          sizing = undefined;
-          return;
-        }
+        const frame = watchedFrame;
+        if (!frame?.isConnected) return;
         const tracks = nativeTracks(frame);
-        if (!tracks || Number(tracks[1]) === width) {
+        const width = sizing?.width ?? compactWidth;
+        if (!tracks || width === undefined || Number(tracks[1]) !== 264 || width >= 264) {
           clearWidth(frame);
           return;
         }
@@ -593,20 +607,44 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
         frame.toggleAttribute('data-dsh-sidebar-size', true);
       };
       const observer = new MutationObserver(syncWidth);
+      const watchFrame = frame => {
+        if (watchedFrame === frame) return;
+        if (watchedFrame) clearWidth(watchedFrame);
+        observer.disconnect();
+        watchedFrame = frame;
+        observer.observe(frame, { attributes: true, attributeFilter: ['style'], childList: true });
+        syncWidth();
+      };
+      const findInitialFrame = () => {
+        const frame = document.querySelector('[data-shell-bottom]')?.parentElement;
+        if (!frame) return;
+        startupObserver.disconnect();
+        watchFrame(frame);
+      };
+      const startupObserver = new MutationObserver(findInitialFrame);
+      if (compactWidth !== undefined) {
+        startupObserver.observe(document.documentElement, { childList: true, subtree: true });
+        findInitialFrame();
+      }
 
       const resizeTo = x => {
         if (!drag || !sizing) return;
         const requestedWidth = Math.max(SIDEBAR_MIN_WIDTH, Math.round(drag.startWidth + x - drag.startX));
         if (requestedWidth === sizing.width) return;
         sizing.layout.actions.setSidebar(requestedWidth);
-        sizing.nativeWidth = sizing.layout.getSnapshot().layoutInfo.sidebar;
-        sizing.width = Math.min(requestedWidth, sizing.nativeWidth);
+        sizing.width = Math.min(requestedWidth, sizing.layout.getSnapshot().layoutInfo.sidebar);
         syncWidth();
       };
       const endDrag = () => {
         if (!drag) return;
         const { frame, handle, pointerId } = drag;
+        compactWidth = sizing.width < 264 ? sizing.width : undefined;
+        sizing = undefined;
         drag = undefined;
+        try {
+          if (compactWidth === undefined) localStorage.removeItem(savedWidthKey);
+          else localStorage.setItem(savedWidthKey, String(compactWidth));
+        } catch { /* Keep the live width. */ }
         cancelAnimationFrame(pendingFrame);
         pendingFrame = 0;
         if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
@@ -628,11 +666,9 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
         handle.setPointerCapture(event.pointerId);
         event.preventDefault();
         event.stopPropagation();
-        if (sizing && sizing.frame !== frame) clearWidth(sizing.frame);
-        sizing = { frame, layout, width, nativeWidth: layout.getSnapshot().layoutInfo.sidebar };
+        sizing = { layout, width };
         drag = { frame, handle, pointerId: event.pointerId, startWidth: width, startX: event.clientX, latestX: event.clientX };
-        observer.disconnect();
-        observer.observe(frame, { attributes: true, attributeFilter: ['style'], childList: true });
+        watchFrame(frame);
         frame.setAttribute('data-dsh-sidebar-resizing', '');
       };
       const moveDrag = event => {
@@ -657,9 +693,10 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
       document.addEventListener('lostpointercapture', finishDrag, options);
       return () => {
         listeners.abort();
+        startupObserver.disconnect();
         observer.disconnect();
         endDrag();
-        if (sizing) clearWidth(sizing.frame);
+        if (watchedFrame) clearWidth(watchedFrame);
       };
     }
 
@@ -708,6 +745,9 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
           /** The signature last written to each row (weak: rows may unmount). */
           const written = new WeakMap();
           const nativeMenuArtwork = new Map();
+          const sessionService = ctx.get('sessions');
+          const projectionReads = new Set();
+          let disposed = false;
           /**
            * Artwork results, keyed by project path (and `session\0<id>`), each an
            * entry `{ promise, settledAt, ok }`.
@@ -779,6 +819,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
 
           /** Reset every project-icon property on one row. */
           const clearRow = (row) => {
+            row.firstElementChild?.removeAttribute(STOPPED_ATTRIBUTE);
             row.removeAttribute('data-rsr-brand');
             row.style.removeProperty('--rsr-url');
             row.style.removeProperty('--rsr-letter');
@@ -803,7 +844,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
 
           const reconcile = () => {
             const workspaces = ctx.get('workspaces').list.getSnapshot();
-            const sessions = ctx.get('sessions').list.getSnapshot();
+            const sessions = sessionService.list.getSnapshot();
             // A Session outside every Workspace is DSH's own "no project" case.
             // Only trust it once the Workspace list has actually arrived, or
             // every row would read as ungrouped during the first paint.
@@ -814,6 +855,27 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
               if (sessionId === '') continue;
               const workspace = workspaceForSession(workspaces, sessionId);
               const summary = sessions.byId[sessionId];
+              const projection = sessions.projectionsBySession[sessionId];
+              const stopped = projection?.values[STOPPED_PROJECTION];
+              const cell = row.firstElementChild;
+              if (stopped === true && !summary?.running) {
+                const label = /^zh(?:-|$)/i.test(document.documentElement.lang) ? '任务已停止' : 'Task stopped';
+                if (cell?.getAttribute(STOPPED_ATTRIBUTE) !== label) cell?.setAttribute(STOPPED_ATTRIBUTE, label);
+              } else {
+                cell?.removeAttribute(STOPPED_ATTRIBUTE);
+              }
+
+              // Older sessions may have no cached value for this projection yet.
+              // Read those rows through Harness without opening their conversations.
+              if (stopped === undefined && summary && !summary.blank && !summary.running
+                && !row.hasAttribute('aria-description') && (projection?.state ?? 'idle') === 'idle'
+                && projectionReads.size < 2 && !projectionReads.has(sessionId)) {
+                projectionReads.add(sessionId);
+                void sessionService.refreshProjections(sessionId).catch(() => {}).finally(() => {
+                  projectionReads.delete(sessionId);
+                  if (!disposed) schedule();
+                });
+              }
               const projectPath = workspace?.path ?? summary?.cwd;
               const label = workspace?.title ?? summary?.title ?? sessionId;
               const hasPath = projectPath !== undefined && projectPath !== '';
@@ -963,11 +1025,12 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
           const observer = new MutationObserver(schedule);
           observer.observe(document.body, { childList: true, subtree: true });
 
-          const stopSessions = ctx.get('sessions').list.subscribe(schedule);
+          const stopSessions = sessionService.list.subscribe(schedule);
           const stopWorkspaces = ctx.get('workspaces').list.subscribe(schedule);
           schedule();
 
           return () => {
+            disposed = true;
             if (frame !== 0) cancelAnimationFrame(frame);
             if (retryTimer !== 0) clearTimeout(retryTimer);
             observer.disconnect();

@@ -5,7 +5,95 @@ window.__ModuleLoader__.load({
     const RIGHTBAR = 'rightbar';
     const CORNER = 'conversation.session.header.corner';
     const HOLD = '@local/dsh-shared-rightbar';
+    const FRAME_KEY = 'dsh.shared-rightbar.frame.v1';
+    const ownerKey = cwd => `dsh.shared-rightbar.workspace-owner.v1.${cwd}`;
     const noop = () => {};
+
+    function readState(key) {
+      try { return JSON.parse(localStorage.getItem(key)); }
+      catch { return null; }
+    }
+
+    function writeState(key, value) {
+      try { localStorage.setItem(key, JSON.stringify(value)); }
+      catch { /* The live layout is still usable. */ }
+    }
+
+    function rememberFrame(ctx) {
+      const entry = ctx.slots.entries('root').find(({ options }) => options.children?.sidebar && options.children?.rightbar);
+      const frame = entry?.options.store?.create?.();
+      if (!frame?.store?.set) return;
+
+      const saved = readState(FRAME_KEY);
+      const snapshot = frame.getSnapshot();
+      const info = snapshot.layoutInfo;
+      let sidebarWidth = Number.isFinite(saved?.sidebarWidth)
+        ? Math.min(420, Math.max(264, saved.sidebarWidth)) : info.sidebar || 280;
+      const rightbarWidth = Number.isFinite(saved?.rightbarWidth) && saved.rightbarWidth > 0 ? saved.rightbarWidth : info.rightbar;
+      if (saved) {
+        // Restore preferred widths before the rightbar reports that its dock is open.
+        frame.store.set({ ...snapshot, layoutInfo: {
+          ...info,
+          sidebar: saved.sidebarCollapsed === true ? 0 : sidebarWidth,
+          narrowExpanded: saved.narrowExpanded === true,
+          rightbar: rightbarWidth,
+        } });
+      }
+
+      let pendingPanel = typeof saved?.mainPanel === 'string' ? saved.mainPanel : null;
+      const interaction = new AbortController();
+      const restorePanel = () => {
+        if (pendingPanel === null || !ctx.slots.entries('main').some(({ options }) => options.key === pendingPanel)) return;
+        const panel = pendingPanel;
+        pendingPanel = null;
+        interaction.abort();
+        // Applying presentation alone leaves native session restoration in progress.
+        frame.actions.selectPanel(panel);
+      };
+
+      let previous;
+      let collapsed = frame.getSnapshot().layoutInfo.sidebar === 0;
+      const sync = () => {
+        const { layoutInfo, panelInfo } = frame.getSnapshot();
+        const wasCollapsed = collapsed;
+        collapsed = layoutInfo.sidebar === 0;
+        if (wasCollapsed && !collapsed && layoutInfo.sidebar !== sidebarWidth) {
+          frame.actions.setSidebar(sidebarWidth);
+          return;
+        }
+        if (layoutInfo.sidebar !== 0) sidebarWidth = layoutInfo.sidebar;
+        const state = {
+          sidebarWidth,
+          sidebarCollapsed: collapsed,
+          narrowExpanded: layoutInfo.narrowExpanded,
+          rightbarWidth: layoutInfo.rightbar,
+          mainPanel: pendingPanel ?? panelInfo.activePanelId,
+        };
+        const serialized = JSON.stringify(state);
+        if (serialized === previous) return;
+        previous = serialized;
+        writeState(FRAME_KEY, state);
+      };
+      if (pendingPanel !== null) {
+        const cancelPanel = () => {
+          pendingPanel = null;
+          interaction.abort();
+          sync();
+        };
+        for (const type of ['pointerdown', 'keydown']) {
+          document.addEventListener(type, cancelPanel, { capture: true, signal: interaction.signal });
+        }
+      }
+      const unsubscribe = frame.subscribe(sync);
+      const unwatchPanels = ctx.slots.subscribe('main', restorePanel);
+      restorePanel();
+      sync();
+      return () => {
+        interaction.abort();
+        unsubscribe();
+        unwatchPanels();
+      };
+    }
 
     function rememberActiveTab(sidebar) {
       const selections = new Map();
@@ -70,23 +158,62 @@ window.__ModuleLoader__.load({
       const set = views.set;
       const lifetime = new AbortController();
       const workspaces = new Map();
+      const attemptedRestorations = new Set();
       const trackActiveTab = rememberActiveTab(ctx.sidebarRight);
       let native = views.getSnapshot();
+
+      function restoreOwner(cwd, ownerId, sessionId) {
+        // Wait for the native selection change to finish before navigating again.
+        queueMicrotask(() => {
+          if (lifetime.signal.aborted || attemptedRestorations.has(cwd)
+              || native.find(view => view.selected)?.sessionId !== sessionId) return;
+          const workspace = ctx.uiWorkspace;
+          const target = workspace.selection.getSnapshot();
+          if (target.sessionId !== sessionId) return;
+          attemptedRestorations.add(cwd);
+          const panel = ctx.layout.panelInfo.getSnapshot().activePanelId;
+          try {
+            try {
+              workspace.openSession(ownerId);
+            } finally {
+              // Keep the original chat (including a subagent address) in the main view.
+              if (workspace.selection.getSnapshot().sessionId !== sessionId) {
+                workspace.openSession(target.subagentAddress ?? sessionId);
+              }
+              if (panel !== null) ctx.layout.selectPanel(panel);
+            }
+          } catch (error) {
+            console.warn('Shared right sidebar could not restore its workspace owner:', error);
+          }
+          if (!workspaces.has(cwd)) {
+            project(native);
+          }
+        });
+      }
 
       const project = next => {
         native = next;
         const selected = next.find(view => view.selected);
         let shared = selected;
         if (selected) {
-          const cwd = ctx.sessions.list.getSnapshot().byId[selected.sessionId]?.cwd;
+          const { byId } = ctx.sessions.list.getSnapshot();
+          const cwd = byId[selected.sessionId]?.cwd;
           if (cwd !== undefined) {
             const saved = workspaces.get(cwd);
             const retained = next.find(view => view.reference === saved?.reference);
             if (retained) {
               shared = retained;
             } else {
+              const ownerId = saved ? null : readState(ownerKey(cwd));
+              if (!attemptedRestorations.has(cwd) && typeof ownerId === 'string' && ownerId !== selected.sessionId && byId[ownerId]?.cwd === cwd
+                  && !ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(ownerId)) {
+                restoreOwner(cwd, ownerId, selected.sessionId);
+                set(next);
+                return;
+              }
               // Retain the workspace's actual panel and its existing tab identities.
               workspaces.set(cwd, selected);
+              writeState(ownerKey(cwd), selected.sessionId);
               selected.retainTab(HOLD, lifetime.signal);
             }
           }
@@ -148,8 +275,22 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'sessions', 'sidebarRight'],
+      inject: ['slots', 'sessions', 'workspaces', 'uiWorkspace', 'layout', 'sidebarRight'],
       apply(ctx) {
+        ctx.effect(() => rememberFrame(ctx), 'shared-rightbar: restore frame');
+        ctx.effect(() => {
+          const style = document.createElement('style');
+          style.dataset.plugin = '@local/dsh-shared-rightbar';
+          style.textContent = `
+[data-sidebar-right-session] :has(> [data-dockkit-host="dock"]) > [data-dockkit-divider]::before {
+  left: -1px;
+  width: 2px;
+  background: #000;
+}
+`;
+          document.head.append(style);
+          return () => style.remove();
+        }, 'shared-rightbar: split divider');
         ctx.effect(() => {
           let restore;
           const setup = () => {
