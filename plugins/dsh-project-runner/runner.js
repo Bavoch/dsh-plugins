@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { waitForPreview } from './preview.js';
+import { fileURLToPath } from 'node:url';
+import { waitForPreview, waitForWindow } from './preview.js';
 import { directDependencies, outputTail, prepareProject } from './prepare.js';
 
 const managers = ['npm', 'pnpm', 'yarn', 'bun'];
@@ -52,7 +53,13 @@ export async function detectCommand(cwd) {
     const managerVersion = typeof manifest.packageManager === 'string'
       ? manifest.packageManager.split('@')[1]?.split('+')[0] : undefined;
     const nodeRange = typeof manifest.engines?.node === 'string' ? manifest.engines.node.trim() : undefined;
-    return { manager, managerVersion, nodeRange, script, dependencies: directDependencies(manifest), command: `${manager} run ${script}` };
+    const dependencies = directDependencies(manifest);
+    const explicitWindow = manifest.dsh?.readyWhen === 'window';
+    const desktopScript = /\b(?:tauri\s+dev|electron(?:-vite|-forge)?)(?:\s|$)/i.test(manifest.scripts[script])
+      || dependencies.includes('electron') && !/^vite(?:\s|$)/.test(manifest.scripts[script]);
+    const watchWindow = !explicitWindow && process.platform === 'win32' && desktopScript;
+    return { manager, managerVersion, nodeRange, script, waitForWindow: explicitWindow || watchWindow,
+      watchWindow, dependencies, command: `${manager} run ${script}` };
   } catch (error) {
     return { issue: error.code === 'ENOENT' ? 'noCommand' : 'unreadableManifest' };
   }
@@ -106,6 +113,8 @@ export class ProjectRunner {
       detail: record?.detail,
       runId: record?.runId,
       stage: state === 'starting' ? record.stage : undefined,
+      elapsed: state === 'starting' ? Math.floor((Date.now() - record.startedAt) / 1000) : undefined,
+      desktop: record?.desktop,
       previewUrl: state === 'running' ? record.previewUrl : undefined,
       previewUnavailable: state === 'running' && record.previewUnavailable,
     };
@@ -122,13 +131,21 @@ export class ProjectRunner {
     const controller = new AbortController();
     const record = { workspace, controller, command: detected.command, state: 'starting', stage: 'checkingEnvironment', runId: randomUUID() };
     this.records.set(id, record);
+    record.startedAt = Date.now();
+    record.desktop = detected.waitForWindow;
     void this.launch(record, detected);
   }
 
   spawn(record, argv, env) {
     const collect = { maxBytes: 8192 };
+    // Harness strips GIT_CONFIG_KEY_n from the parent environment. Drop the
+    // rest of that process-local Git configuration as a unit before spawning.
+    const gitEnv = {};
+    for (const key of Object.keys(process.env)) {
+      if (/^GIT_CONFIG_(COUNT|(?:KEY|VALUE)_\d+)$/i.test(key)) gitEnv[key] = undefined;
+    }
     record.handle = this.subprocess.spawn({
-      argv, cwd: record.workspace.path, env,
+      argv, cwd: record.workspace.path, env: { ...gitEnv, ...env },
       stdio: { stdin: 'ignore', stdout: collect, stderr: collect },
       graceMs: 1500, signal: record.controller.signal,
     });
@@ -142,15 +159,27 @@ export class ProjectRunner {
       if (controller.signal.aborted || record.state !== 'starting') return;
       if (this.registry.get(workspace.id)?.path !== workspace.path) throw new RunnerError('projectRemoved', 404);
       record.stage = 'starting';
-      this.spawn(record, argv, env);
-      record.state = 'running';
-      const handle = record.handle;
+      if (detected.waitForWindow) env.DSH_WINDOW_RUN_ID = record.runId;
+      if (detected.watchWindow) argv.splice(1, 0, '--require', fileURLToPath(new URL('./watch-window.cjs', import.meta.url)));
+      const handle = this.spawn(record, argv, env);
       void this.monitor(record, detected);
-      void waitForPreview(handle, controller.signal).catch(() => undefined).then(url => {
-        if (controller.signal.aborted || record.handle !== handle || record.state !== 'running') return;
-        record.previewUrl = url;
-        record.previewUnavailable = url === undefined;
+      if (detected.waitForWindow) {
+        record.stage = 'waitingForWindow';
+        const ready = await waitForWindow(handle, controller.signal, record.runId, stage => {
+          if (record.handle === handle) record.stage = stage;
+        });
+        if (!ready || controller.signal.aborted || record.handle !== handle || record.state !== 'starting') return;
+        record.previewUrl = ready.url;
+        record.state = 'running';
+        return;
+      }
+      record.stage = 'waitingForServer';
+      const url = await waitForPreview(handle, controller.signal, () => {
+        if (record.handle === handle) record.stage = 'serverDelayed';
       });
+      if (!url || controller.signal.aborted || record.handle !== handle || record.state !== 'starting') return;
+      record.previewUrl = url;
+      record.state = 'running';
     } catch (error) {
       if (controller.signal.aborted || record.state !== 'starting') return;
       const issue = record.stage === 'starting' ? 'startFailed' : 'preparationFailed';
@@ -169,11 +198,11 @@ export class ProjectRunner {
     try {
       if (!await record.handle.waitForExit(record.controller.signal)) throw new Error('Process exit could not be verified');
     } catch (error) {
-      if (record.state === 'running') Object.assign(record, { issue: 'exitUnknown', detail: error.message });
+      if (record.state === 'running' || record.state === 'starting') Object.assign(record, { issue: 'exitUnknown', detail: error.message });
       return;
     }
-    if (record.state !== 'running') return;
-    if (!failure && outcome.exitCode === 0) {
+    if (record.state !== 'running' && record.state !== 'starting') return;
+    if (record.state === 'running' && !failure && outcome.exitCode === 0) {
       record.controller.abort();
       Object.assign(record, { state: 'exited', issue: undefined, detail: undefined });
       return;
@@ -199,6 +228,7 @@ export class ProjectRunner {
   async stop(id) {
     const record = this.records.get(id);
     if (!record || !activeStates.has(record.state) || record.state === 'stopping') return;
+    const previousState = record.state;
     record.state = 'stopping';
     try {
       if (record.handle) {
@@ -208,7 +238,7 @@ export class ProjectRunner {
       record.controller.abort();
       Object.assign(record, { state: 'stopped', issue: undefined, detail: undefined });
     } catch (error) {
-      Object.assign(record, { state: 'running', issue: 'stopFailed', detail: error.message });
+      Object.assign(record, { state: previousState, issue: 'stopFailed', detail: error.message });
     }
   }
 

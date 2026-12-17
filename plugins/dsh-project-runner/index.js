@@ -1,7 +1,8 @@
 import { ProjectRunner, RunnerError } from './runner.js';
 
 export const name = '@local/dsh-project-runner';
-export const inject = ['connection', 'workspaceRegistry', 'subprocess'];
+// Cordis checks nested service access in connection.admit() against this scope.
+export const inject = ['connection', 'connection.authentication', 'workspaceRegistry', 'subprocess'];
 const route = '/api/dsh-project-runner';
 
 function json(value, status = 200) {
@@ -16,8 +17,14 @@ export function apply(ctx) {
     methods: ['GET', 'POST'],
     requestBody: 'buffered',
     async fetch(request) {
-      const peer = ctx.connection.admit({ headers: request.headers }).peer;
-      if (!peer || peer.id !== ctx.connection.browserPeer.id) return json({ error: 'unavailable' }, 403);
+      // Desktop 0.3 authenticates a separate owner Peer. Only legacy peers
+      // without a principal need the old browser identity check.
+      const { peer, rejection } = ctx.connection.admit({ headers: request.headers });
+      if (!peer) return json({ error: 'accessDenied' }, rejection ?? 403);
+      const owner = peer.principal == null
+        ? Boolean(peer.id) && peer.id === ctx.connection.browserPeer?.id
+        : peer.principal.kind === 'owner';
+      if (!owner) return json({ error: 'accessDenied' }, 403);
       try {
         if (request.method === 'GET') {
           const session = new URL(request.url).searchParams.get('session');

@@ -12,8 +12,11 @@ window.__ModuleLoader__.load({
     const changes = new EventTarget();
     const requestedPreviews = new WeakMap();
     const zh = {
+      cancel: '取消启动', waitingForServer: '等待服务响应', serverDelayed: '服务尚未就绪，继续等待中',
+      compiling: '正在编译应用', startingFrontend: '正在启动开发服务',
       title: '项目运行管理', refresh: '刷新', loading: '正在读取项目…', empty: '暂无工作区，可从左侧栏添加',
       run: '运行', stop: '停止', running: '运行中', starting: '启动中', stopping: '停止中',
+      restart: '重启', restarting: '重启中', waitingForWindow: '正在启动应用，等待窗口显示…', windowDelayed: '窗口尚未显示，可停止后重试',
       checkingEnvironment: '检查环境', installingRuntime: '安装 Node.js', preparingManager: '准备包管理器',
       installingDependencies: '安装依赖', installingElectron: '安装 Electron', preparationFailed: '运行环境准备失败',
       idle: '未运行', stopped: '已停止', exited: '已退出', failed: '运行失败',
@@ -22,14 +25,19 @@ window.__ModuleLoader__.load({
       unsupportedManager: '暂不支持此包管理器', projectRemoved: '项目已移除，请刷新', alreadyRunning: '项目已在运行',
       commandChanged: '运行命令已变更，请刷新后重试', startFailed: '无法启动进程', processFailed: '进程异常退出',
       exitUnknown: '无法确认进程已退出，可尝试停止', stopFailed: '停止失败，可重试', invalidRequest: '操作无效',
-      unavailable: '项目运行管理不可用', unexpected: '操作失败，请重试', loadFailed: '无法读取项目，请刷新重试',
+      unavailable: '项目运行服务未就绪，请完全退出并重新打开 Harness', unexpected: '操作失败，请重试', loadFailed: '无法读取项目，请刷新重试',
+      accessDenied: '当前连接无权管理项目，请在本机 Harness 中重试', expired: '连接已失效，请重新打开 Harness',
+      timedOut: '项目运行服务响应超时，请刷新查看最新状态',
       guideTitle: '项目运行', noSessionProject: '当前会话未关联项目', preview: '打开预览', runAddress: '运行地址',
       noPreview: '未检测到可访问的本机预览地址', previewFailed: '无法打开内置浏览器',
-      waitingForPreview: '等待预览就绪…',
+      retryRun: '运行失败，重试',
     };
     const en = {
+      cancel: 'Cancel', waitingForServer: 'Waiting for server', serverDelayed: 'Still waiting for server',
+      compiling: 'Compiling app', startingFrontend: 'Starting development server',
       title: 'Project runner', refresh: 'Refresh', loading: 'Loading projects…', empty: 'Add a workspace from the left sidebar.',
       run: 'Run', stop: 'Stop', running: 'Running', starting: 'Starting', stopping: 'Stopping',
+      restart: 'Restart', restarting: 'Restarting', waitingForWindow: 'Waiting for the app window…', windowDelayed: 'Window still pending. Stop and retry if needed.',
       checkingEnvironment: 'Checking environment', installingRuntime: 'Installing Node.js', preparingManager: 'Preparing package manager',
       installingDependencies: 'Installing dependencies', installingElectron: 'Installing Electron', preparationFailed: 'Could not prepare the environment',
       idle: 'Idle', stopped: 'Stopped', exited: 'Exited', failed: 'Run failed',
@@ -38,10 +46,12 @@ window.__ModuleLoader__.load({
       unsupportedManager: 'Unsupported package manager', projectRemoved: 'Project was removed. Refresh the list.', alreadyRunning: 'The project is already running',
       commandChanged: 'The run command changed. Refresh and try again.', startFailed: 'Could not start the process', processFailed: 'The process exited with an error',
       exitUnknown: 'Process exit could not be verified. Try stopping it.', stopFailed: 'Could not stop the process. Try again.', invalidRequest: 'Invalid operation',
-      unavailable: 'Project runner is unavailable', unexpected: 'Operation failed. Try again.', loadFailed: 'Could not load projects. Refresh and try again.',
+      unavailable: 'Project runner is not ready. Quit and reopen Harness.', unexpected: 'Operation failed. Try again.', loadFailed: 'Could not load projects. Refresh and try again.',
+      accessDenied: 'This connection cannot manage projects. Try again in the local Harness app.', expired: 'Connection expired. Reopen Harness.',
+      timedOut: 'Project runner timed out. Refresh to check the latest status.',
       guideTitle: 'Run project', noSessionProject: 'This session has no workspace', preview: 'Open preview', runAddress: 'Run address',
       noPreview: 'No reachable local preview address detected', previewFailed: 'Could not open the sidebar browser',
-      waitingForPreview: 'Waiting for preview…',
+      retryRun: 'Run failed · Retry',
     };
     const active = new Set(['starting', 'running', 'stopping']);
     const css = `
@@ -65,9 +75,10 @@ window.__ModuleLoader__.load({
       .dpr-guide-title .dpr-issue { margin-inline-start: 6px; }
       .dpr-row-actions { justify-content: flex-end; gap: 4px 12px; margin-inline-start: auto; }
       .dpr-btn.dpr-icon-btn { box-sizing: border-box; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; }
-      .dpr-spinner { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--dsw-alias-border-l2); border-top-color: currentColor; border-radius: 50%; animation: dpr-spin .8s linear infinite; }
-      @keyframes dpr-spin { to { transform: rotate(360deg); } }
-      @media (prefers-reduced-motion: reduce) { .dpr-spinner { animation: none; } }
+      .dpr-spinner { display: block; flex: none; width: 14px; height: 14px; }
+      .dpr-spinner-arc { animation: dpr-spin .8s linear infinite; }
+      @keyframes dpr-spin { to { stroke-dashoffset: -100; } }
+      @media (prefers-reduced-motion: reduce) { .dpr-spinner-arc { animation: none; } }
       .dpr-state, .dpr-message, .dpr-trace, .dpr-meta { font-size: 12px; line-height: 18px; }
       .dpr-state, .dpr-muted { color: var(--dsw-alias-label-secondary); }
       .dpr-meta { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; color: var(--dsw-alias-label-tertiary); }
@@ -82,26 +93,90 @@ window.__ModuleLoader__.load({
       .dpr-btn:hover:enabled:not([aria-disabled="true"]) { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-bg-overlay)); }
       .dpr-btn:focus-visible, .dpr-trace:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); outline-offset: 2px; }
       .dpr-btn:disabled, .dpr-btn[aria-disabled="true"] { opacity: .55; cursor: default; }
+      [data-dpr-refused] { display: none !important; }
+      .dpr-refused {
+        position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+        padding: 24px 18px; overflow: auto; text-align: center; color: var(--dsw-alias-label-primary);
+      }
+      .dpr-refused > strong { margin-bottom: 20px; font-size: 20px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+      .dpr-refused > :last-child { margin-bottom: auto; }
+      .dpr-refused > button { flex: none; }
       [data-dpr-native-restore] { display: none !important; }
-      .dpr-restore-feedback { display: block; max-width: 100%; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+      section:has(> [data-dpr-native-restore]) { gap: 0; padding: 24px 18px; color: var(--dsw-alias-label-primary); }
+      section:has(> [data-dpr-native-restore]) > p { flex: none; margin: 0; max-width: min(100%, 420px); }
+      section:has(> [data-dpr-native-restore]) > p:first-of-type { display: none; }
+      section:has(> [data-dpr-native-restore]) > p:nth-of-type(2) {
+        margin: 0 0 20px; font-size: 20px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere;
+      }
+      section:has(> [data-dpr-native-restore]) > p:last-of-type,
+      section:has(> [data-dpr-native-restore="url"]) > p:nth-of-type(2) { display: none; }
+      .dpr-restore-mark { order: -1; flex: none; margin: auto 0 14px; display: grid; }
+      .dpr-restore-mark .dpr-row-icon { width: 52px; height: 52px; }
+      .dpr-restore-mark .dpr-row-icon img { border-radius: 12px; }
+      .dpr-restore-mark .dpr-row-icon-letter { font-size: 22px; }
+      .dpr-btn.dpr-restore-run {
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 112px;
+        min-height: 36px; padding: 7px 18px; border: 0; border-radius: 9px; font-weight: 500;
+        background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-1);
+      }
+      .dpr-btn.dpr-restore-run:hover:enabled { background: var(--dsw-alias-label-primary); opacity: .88; }
+      .dpr-btn.dpr-restore-run:disabled { opacity: 1; cursor: progress; }
       .dpr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .dpr-error { color: var(--dsw-alias-label-primary); }
       .dpr-trace { max-height: 7rem; overflow: auto; margin: 4px 0 0; padding: 4px 8px; border-inline-start: 2px solid var(--dsw-alias-border-l2); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
-      .dpr-guide-entry { box-sizing: border-box; width: 100%; min-height: 56px; padding: 14px 20px; border: .5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: var(--dsl-guide-entry-radius, 20px); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
-      .dpr-guide-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
-      .dpr-guide-main { display: flex; align-items: center; flex: 1 1 145px; gap: 14px; min-width: 0; }
-      .dpr-guide-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: var(--dsw-alias-state-business-primary); }
-      .dpr-guide-item { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; line-height: 1.4; }
-      .dpr-guide-title { display: flex; align-items: center; min-width: 0; font-size: 14px; }
-      .dpr-guide-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dpr-guide-entry {
+        display: flex; flex-direction: column; align-items: center; width: 100%;
+        color: var(--dsw-alias-label-primary); text-align: center;
+      }
+      .dpr-guide-entry .dpr-restore-mark { margin: 0 0 14px; }
+      .dpr-guide-title { display: flex; align-items: center; max-width: 100%; font-size: 20px; line-height: 1.4; font-weight: 600; }
+      .dpr-guide-name { overflow-wrap: anywhere; }
       .dpr-guide-title .dpr-running-dot { flex: none; }
-      .dpr-guide-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; line-height: 1.4; color: var(--dsw-alias-label-tertiary); }
-      .dpr-guide-meta .dpr-state, .dpr-guide-meta code { overflow: hidden; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
-      .dpr-guide-meta code { margin: 0; padding: 0; }
-      .dpr-guide-meta .dpr-state { flex-shrink: 0; max-width: 100%; color: inherit; }
-      .dpr-guide-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; max-width: 100%; }
-      .dpr-guide-feedback { margin: 6px 0 0; margin-inline-start: 40px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+      .dpr-guide-meta {
+        display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 8px;
+        max-width: 100%; margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary);
+      }
+      .dpr-guide-meta code { font: inherit; padding: 0; margin: 0; overflow-wrap: anywhere; }
+      .dpr-guide-meta .dpr-state { color: var(--dsw-alias-label-secondary); }
+      .dpr-guide-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .dpr-guide-actions .dpr-btn { box-sizing: border-box; width: 112px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; border-radius: 9px; }
+      .dpr-guide-actions .dpr-btn:not(.dpr-restore-run) { background: transparent; padding-inline: 14px; }
+      .dpr-guide-actions .dpr-btn:not(.dpr-restore-run):hover:enabled { background: var(--dsw-alias-interactive-bg-hover); }
+      .dpr-guide-feedback { margin: 12px 0 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+      .dpr-guide-entry .dpr-trace { align-self: stretch; margin-top: 10px; text-align: start; }
       .dpr-guide-page { padding: 16px; }
+      /* Keep the native guide controls and their shortcuts. The leading space
+         yields first when the pane is short or the runner shows a log. */
+      [data-sidebar-right-guide]:has(.dpr-guide-entry) {
+        justify-content: flex-start;
+        gap: 0;
+        & > span[aria-hidden="true"], &::after { display: none; }
+        &::before { content: ''; order: -2; flex: 0 1 calc(50% - 86px); }
+        & > * { flex: none; }
+        & > :has(.dpr-guide-entry) { order: -1; margin-bottom: 64px; }
+        & :is([data-sidebar-right-guide-entry], button[aria-haspopup="menu"]):not([data-sidebar-right-guide-entry] *) {
+          min-height: 38px;
+          padding: 6px 14px;
+          gap: 10px;
+          border: 0;
+          border-radius: 10px;
+          background: transparent;
+          color: var(--dsw-alias-label-secondary);
+          &:is(:hover, :focus-within, [aria-expanded="true"]) {
+            background: var(--dsw-alias-interactive-bg-hover);
+            color: var(--dsw-alias-label-primary);
+          }
+          /* The terminal has an overlay button before its icon and title. */
+          & > span:first-of-type { width: 20px; height: 20px; opacity: .75; }
+          & > span:first-of-type svg { width: 18px; height: 18px; }
+          & > span:nth-of-type(2) > span:nth-child(2) { display: none; }
+          & > span:nth-of-type(2) > span:first-child,
+          & > span:nth-of-type(2) > span:first-child > span[aria-hidden="true"] {
+            font-size: 13px;
+            color: inherit;
+          }
+        }
+      }
       /* Hint panel, drawn by the page instead of the browser's own tooltip: the
          row's scroll container would clip a bubble living inside it, so these are
          portalled to the body and positioned by the component. */
@@ -151,6 +226,19 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M13 12v9l8-4.5-8-4.5Z' }));
     }
 
+    function RunSpinner() {
+      const ring = { cx: 7, cy: 7, r: 5.75 };
+      return h('svg', { className: 'dpr-spinner', viewBox: '0 0 14 14', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 2, 'aria-hidden': true },
+        h('circle', { ...ring, opacity: 0.25 }),
+        h('circle', { ...ring, className: 'dpr-spinner-arc', pathLength: 100,
+          strokeDasharray: '25 75', strokeLinecap: 'round' }));
+    }
+
+    function RunPath() {
+      return h('path', { d: 'M5 3.6a.6.6 0 0 1 .91-.51l6.2 4.4a.62.62 0 0 1 0 1.02l-6.2 4.4a.6.6 0 0 1-.91-.51Z' });
+    }
+
     function PreviewIcon({ size = 26 }) {
       return h('svg', {
         width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -167,10 +255,23 @@ window.__ModuleLoader__.load({
         headers: input ? { 'content-type': 'application/json', 'x-dsh-project-runner': '1' } : undefined,
         body: input ? JSON.stringify(input) : undefined,
       });
+      if (response.status === 401) throw new Error('expired');
+      if (response.status === 403) throw new Error('accessDenied');
       const value = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(value?.error ?? 'unavailable');
+      signal.throwIfAborted();
+      if (!response.ok) throw new Error(value?.error ?? (response.status === 404 ? 'unavailable' : 'loadFailed'));
       if (!Array.isArray(value)) throw new Error('unavailable');
       return value;
+    }
+
+    const loadIssues = new Set(['unavailable', 'accessDenied', 'expired', 'timedOut', 'loadFailed']);
+    function actionIssue(error) {
+      if (error.name === 'TimeoutError') return 'timedOut';
+      return Object.hasOwn(en, error.message) ? error.message : 'unexpected';
+    }
+    function loadIssue(error) {
+      if (error.name === 'TimeoutError') return 'timedOut';
+      return loadIssues.has(error.message) ? error.message : 'loadFailed';
     }
 
     function localPreviewOrigin(address) {
@@ -190,12 +291,25 @@ window.__ModuleLoader__.load({
         const address = section.querySelector(':scope > p:last-of-type')?.textContent;
         const origin = localPreviewOrigin(address);
         const sessionId = section.closest('[data-sidebar-right-session]').dataset.sidebarRightSession;
-        if (button && origin && sessionId) targets.push({ section, button, address, origin, sessionId });
+        if (button && origin && sessionId) targets.push({ section, button, address, origin, sessionId, disabled: button.disabled });
+      }
+      // A failed navigation has a status banner beside the viewport instead of
+      // a restore section. Keep the native address form and webview mounted.
+      for (const failure of document.querySelectorAll('[data-sidebar-right-session] [role="status"][class$="_failure"]')) {
+        if (!/\bERR_CONNECTION_REFUSED\b/.test(failure.textContent) || failure.closest('[hidden], [aria-hidden="true"]')) continue;
+        const body = failure.parentElement;
+        const input = body.querySelector(':scope > form input');
+        const viewport = body.querySelector(':scope > [aria-busy="false"] > [class$="_viewport"]');
+        const address = input?.value;
+        const origin = localPreviewOrigin(address);
+        const sessionId = failure.closest('[data-sidebar-right-session]').dataset.sidebarRightSession;
+        if (!input?.form || !viewport || !origin || !sessionId || viewport.parentElement.querySelector('section[aria-label]')) continue;
+        targets.push({ failure, input, viewport, section: viewport.parentElement, address, origin, sessionId });
       }
       return targets;
     }
 
-    async function runSavedPreview(sessionId, signal, showStage) {
+    async function runSavedPreview(sessionId, signal, allowStart = false, onStarting) {
       const read = async () => {
         const [project] = await query(AbortSignal.any([signal, AbortSignal.timeout(8_000)]), undefined, sessionId);
         if (!project) throw new Error('noSessionProject');
@@ -203,38 +317,49 @@ window.__ModuleLoader__.load({
       };
       let project = await read();
       if (!active.has(project.state)) {
+        if (!allowStart) return;
         if (!project.command) throw new Error(project.issue ?? 'noCommand');
         try {
-          [project] = await query(AbortSignal.any([signal, AbortSignal.timeout(25_000)]), {
+          // Once explicitly submitted, the start belongs to the project. Switching
+          // tabs must not cancel its notification to the newly visible tab.
+          [project] = await query(AbortSignal.timeout(25_000), {
             id: project.id, sessionId, action: 'run', command: project.command,
           });
-          changes.dispatchEvent(new Event('change'));
         } catch (error) {
           if (error.message !== 'alreadyRunning') throw error;
           project = await read();
+        } finally {
+          changes.dispatchEvent(new Event('change'));
         }
       }
-      while (project && active.has(project.state)) {
+      while (project && (project.state === 'starting' || project.state === 'running')) {
         signal.throwIfAborted();
         if (localPreviewOrigin(project.previewUrl)) return project.previewUrl;
-        if (project.previewUrl || project.previewUnavailable) throw new Error('noPreview');
-        showStage(project.state === 'running' ? 'waitingForPreview' : project.stage ?? project.state);
+        if (project.previewUrl || project.previewUnavailable || project.stage === 'serverDelayed'
+          || (project.desktop && project.state === 'running')) throw new Error('noPreview');
+        onStarting?.();
         await new Promise(resolve => window.setTimeout(resolve, 750));
+        signal.throwIfAborted();
         project = await read();
       }
       throw new Error(project?.issue ?? (project?.state === 'exited' ? 'noPreview' : 'failed'));
     }
 
     function showSavedPreview(preview, readyAddress) {
-      if (preview.button.disabled) return false;
-      if (localPreviewOrigin(readyAddress) === preview.origin) {
+      if (preview.button?.disabled) return false;
+      if (preview.button && localPreviewOrigin(readyAddress) === preview.origin) {
         preview.button.click();
         return true;
       }
       // When the dev server chooses another port, navigate through the native
       // address bar in the same tab and keep the saved route and viewport.
-      const input = preview.section.parentElement?.parentElement?.querySelector(':scope > form input');
+      const input = preview.input ?? preview.section.parentElement?.parentElement?.querySelector(':scope > form input');
       if (!input?.form || input.value !== preview.address) return false;
+      if (preview.failure && !preview.failure.isConnected) return false;
+      if (preview.origin === localPreviewOrigin(readyAddress)) {
+        input.form.requestSubmit();
+        return true;
+      }
       const saved = new URL(preview.address);
       const ready = new URL(readyAddress);
       ready.pathname = saved.pathname;
@@ -249,49 +374,145 @@ window.__ModuleLoader__.load({
       return true;
     }
 
-    function SavedPreviewRun({ target, restoreLabel, t }) {
-      const operation = React.useRef(null);
-      const [stage, setStage] = React.useState('');
+    function RefusedPreview({ target, t }) {
+      const [project, setProject] = React.useState(null);
+      const [starting, setStarting] = React.useState(false);
       const [issue, setIssue] = React.useState('');
+      const operation = React.useRef(null);
+      React.useEffect(() => {
+        const controller = new AbortController();
+        query(AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]), undefined, target.sessionId)
+          .then(([current]) => {
+            if (!controller.signal.aborted && current?.command && current.state !== 'stopping'
+                && (!current.previewUrl || localPreviewOrigin(current.previewUrl) === target.origin)) setProject(current);
+          }).catch(() => {}); // Leave the browser error intact without a runnable workspace.
+        return () => controller.abort();
+      }, [target.sessionId, target.origin]);
       React.useLayoutEffect(() => {
-        target.button.setAttribute('data-dpr-native-restore', '');
+        if (!project) return;
+        const { failure, viewport } = target;
+        failure.setAttribute('data-dpr-refused', '');
+        viewport.setAttribute('data-dpr-refused', '');
+        return () => {
+          operation.current?.abort();
+          failure.removeAttribute('data-dpr-refused');
+          viewport.removeAttribute('data-dpr-refused');
+        };
+      }, [project, target.failure, target.viewport]);
+
+      async function run() {
+        if (operation.current) return;
+        if (target.input.value !== target.address) return setIssue('previewFailed');
+        const controller = new AbortController();
+        operation.current = controller;
+        setStarting(true);
+        setIssue('');
+        try {
+          const url = await runSavedPreview(target.sessionId, controller.signal, true);
+          if (!controller.signal.aborted && !showSavedPreview(target, url)) setIssue('previewFailed');
+        } catch (error) {
+          if (!controller.signal.aborted) setIssue(actionIssue(error));
+        } finally {
+          operation.current = null;
+          if (!controller.signal.aborted) setStarting(false);
+        }
+      }
+
+      if (!project) return null;
+      return h('div', { className: 'dpr-refused' },
+        h('span', { className: 'dpr-restore-mark' }, h(ProjectIcon, { project, sessionId: target.sessionId })),
+        h('strong', null, project.title),
+        h('button', { className: 'dpr-btn dpr-restore-run', type: 'button', disabled: starting,
+          'aria-live': 'polite', onClick: () => void run() },
+          starting ? h(RunSpinner) : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true }, h(RunPath)),
+          t(starting ? 'starting' : issue ? 'retryRun' : 'run')),
+        issue && h('p', { className: 'dpr-guide-feedback', role: 'alert' }, t(issue)));
+    }
+
+    function SavedPreviewRun({ target, t }) {
+      const operation = React.useRef(null);
+      const check = React.useRef(null);
+      const [checking, setChecking] = React.useState(true);
+      const [starting, setStarting] = React.useState(false);
+      const [issue, setIssue] = React.useState('');
+      const title = target.section.querySelector(':scope > p:nth-of-type(2)')?.textContent?.trim();
+      React.useLayoutEffect(() => {
+        target.button.setAttribute('data-dpr-native-restore', !title || title === target.address ? 'url' : '');
         return () => {
           operation.current?.abort();
           target.button.removeAttribute('data-dpr-native-restore');
         };
       }, [target.button]);
 
-      async function run() {
-        if (operation.current || !target.button.isConnected) return;
-        const controller = new AbortController();
-        operation.current = controller;
-        setStage('starting');
-        setIssue('');
-        try {
-          const readyAddress = await runSavedPreview(target.sessionId, controller.signal, setStage);
-          if (controller.signal.aborted) return;
-          let opened = false;
-          for (const preview of savedPreviews(restoreLabel)) {
-            if (preview.sessionId === target.sessionId && preview.origin === target.origin) {
-              const shown = showSavedPreview(preview, readyAddress);
-              if (preview.button === target.button) opened = shown;
+      // Hidden tabs can mount long after the server started. Resolve the session's
+      // current workspace without ever starting a stopped project on tab selection.
+      React.useLayoutEffect(() => {
+        if (target.disabled) return;
+        const refresh = async () => {
+          if (operation.current) return;
+          check.current?.abort();
+          const controller = new AbortController();
+          check.current = controller;
+          const { signal } = controller;
+          try {
+            const ready = await runSavedPreview(target.sessionId, signal, false, () => {
+              setStarting(true);
+              setChecking(false);
+            });
+            if (ready && !signal.aborted && target.button.isConnected && !target.button.disabled
+                && !target.section.closest('[hidden], [aria-hidden="true"]')) {
+              showSavedPreview(target, ready);
+            }
+          } catch {
+            // A failed status lookup leaves manual Run available.
+          } finally {
+            if (!signal.aborted) {
+              check.current = null;
+              setStarting(false);
+              setChecking(false);
             }
           }
+        };
+        changes.addEventListener('change', refresh);
+        void refresh();
+        return () => {
+          changes.removeEventListener('change', refresh);
+          check.current?.abort();
+        };
+      }, [target.button, target.address, target.sessionId, target.disabled]);
+
+      async function run() {
+        if (operation.current || !target.button.isConnected) return;
+        check.current?.abort();
+        const controller = new AbortController();
+        operation.current = controller;
+        setStarting(true);
+        setIssue('');
+        try {
+          const readyAddress = await runSavedPreview(target.sessionId, controller.signal, true);
+          if (controller.signal.aborted) return;
+          const opened = showSavedPreview(target, readyAddress);
           if (!opened && target.button.isConnected) setIssue('previewFailed');
         } catch (error) {
-          if (!controller.signal.aborted) setIssue(Object.hasOwn(en, error.message) ? error.message : 'unexpected');
+          if (!controller.signal.aborted) setIssue(actionIssue(error));
         } finally {
           operation.current = null;
-          if (!controller.signal.aborted) setStage('');
+          if (!controller.signal.aborted) setStarting(false);
         }
       }
 
+      const label = t(starting ? 'starting' : issue ? 'retryRun' : 'run');
       return h(React.Fragment, null,
-        h('button', {
-          className: 'dpr-btn', type: 'button', disabled: Boolean(stage), onClick: () => void run(),
-        }, t('run')),
-        stage && h('span', { className: 'dpr-restore-feedback dpr-muted', role: 'status' }, t(stage)),
-        issue && h('span', { className: 'dpr-restore-feedback dpr-error', role: 'alert' }, t(issue)));
+        h('span', { className: 'dpr-restore-mark' }, h(ProjectIcon, {
+          project: { title: title && title !== target.address ? title : t('guideTitle') },
+          sessionId: target.sessionId,
+        })),
+        !checking && h('button', {
+          className: 'dpr-btn dpr-restore-run', type: 'button', disabled: starting, onClick: () => void run(),
+          'aria-live': 'polite', 'aria-atomic': true, title: issue ? t(issue) : undefined,
+          'aria-description': issue ? t(issue) : undefined,
+        }, starting ? h(RunSpinner) :
+          h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true }, h(RunPath)), label));
     }
 
     function SavedPreviewRuns({ restoreLabel, t }) {
@@ -304,13 +525,18 @@ window.__ModuleLoader__.load({
           frame = 0;
           const current = savedPreviews(restoreLabel);
           setTargets(previous => previous.length === current.length
-            && previous.every((target, index) => target.button === current[index].button
-              && target.address === current[index].address && target.sessionId === current[index].sessionId) ? previous : current);
+            && previous.every((target, index) => target.button === current[index].button && target.failure === current[index].failure
+              && target.section === current[index].section && target.input === current[index].input
+              && target.address === current[index].address && target.sessionId === current[index].sessionId
+              && target.disabled === current[index].disabled) ? previous : current);
         };
-        const observer = new MutationObserver(() => { if (!frame) frame = requestAnimationFrame(sync); });
+        const observer = new MutationObserver(records => {
+          if (!frame && records.some(record => record.attributeName !== 'disabled'
+              || record.target.hasAttribute('data-dpr-native-restore'))) frame = requestAnimationFrame(sync);
+        });
         observer.observe(document.body, {
           subtree: true, childList: true, characterData: true, attributes: true,
-          attributeFilter: ['aria-label', 'aria-hidden', 'hidden'],
+          attributeFilter: ['aria-busy', 'aria-label', 'aria-hidden', 'hidden', 'disabled', 'data-sidebar-right-session'],
         });
         sync();
         return () => {
@@ -319,9 +545,10 @@ window.__ModuleLoader__.load({
         };
       }, [restoreLabel]);
       return targets.map(target => {
-        if (!keys.current.has(target.button)) keys.current.set(target.button, nextKey.current++);
-        const key = keys.current.get(target.button);
-        return createPortal(h(SavedPreviewRun, { target, restoreLabel, t, key: JSON.stringify([target.sessionId, target.address]) }), target.section, key);
+        const anchor = target.failure ?? target.button;
+        if (!keys.current.has(anchor)) keys.current.set(anchor, nextKey.current++);
+        const key = keys.current.get(anchor);
+        return createPortal(h(target.failure ? RefusedPreview : SavedPreviewRun, { target, t, key: JSON.stringify([target.sessionId, target.address]) }), target.section, key);
       });
     }
 
@@ -383,12 +610,13 @@ window.__ModuleLoader__.load({
      * load (no icon, or the icon route unavailable) permanently swaps to the
      * tile for this directory instead of retrying on every poll.
      */
-    function ProjectIcon({ project }) {
+    function ProjectIcon({ project, sessionId }) {
       const [failed, setFailed] = React.useState(false);
-      if (project.cwd && !failed) {
+      if ((sessionId || project.cwd) && !failed) {
         return h('span', { className: 'dpr-row-icon', 'aria-hidden': true },
           h('img', {
-            src: iconUrl(project.cwd), alt: '', loading: 'lazy', decoding: 'async', draggable: false,
+            src: sessionId ? '/api/session-icon?session=' + encodeURIComponent(sessionId) : iconUrl(project.cwd),
+            alt: '', loading: 'lazy', decoding: 'async', draggable: false,
             onError: () => setFailed(true),
           }));
       }
@@ -512,6 +740,12 @@ window.__ModuleLoader__.load({
       }, h('path', { d: path }));
     }
 
+    function progress(t, state, project) {
+      if (state !== 'starting' || !project?.stage) return t(state);
+      return h(React.Fragment, null, t(project.stage), project.elapsed > 0 &&
+        h('span', { 'aria-hidden': true }, ' · ' + project.elapsed + 's'));
+    }
+
     function Panel({ t }) {
       const [projects, setProjects] = React.useState(null);
       const [loadError, setLoadError] = React.useState('');
@@ -538,7 +772,7 @@ window.__ModuleLoader__.load({
           })));
         } catch (error) {
           if (!signal.aborted && !fetchController.signal.aborted) {
-            setLoadError(error.message === 'unavailable' ? 'unavailable' : 'loadFailed');
+            setLoadError(loadIssue(error));
           }
         } finally {
           if (request.current === fetchController) {
@@ -554,7 +788,7 @@ window.__ModuleLoader__.load({
         void refresh(lifetime.signal);
         const update = () => void refresh(lifetime.signal);
         changes.addEventListener('change', update, { signal: lifetime.signal });
-        const timer = window.setInterval(update, 5_000);
+        const timer = window.setInterval(update, 1_000);
         return () => {
           window.clearInterval(timer);
           request.current = undefined;
@@ -582,7 +816,7 @@ window.__ModuleLoader__.load({
           }
         } catch (error) {
           if (!signal.aborted) {
-            const key = Object.hasOwn(en, error.message) ? error.message : 'unexpected';
+            const key = actionIssue(error);
             setErrors(previous => ({ ...previous, [project.id]: key }));
           }
         } finally {
@@ -616,7 +850,8 @@ window.__ModuleLoader__.load({
       const busy = Boolean(pendingState) || state === 'stopping';
       const preparing = state === 'starting';
       /* A project that is not running carries no state text; the run button says it. */
-      const hideState = preparing || state === 'running' || state === 'idle';
+      const hideState = state === 'running' || state === 'idle';
+      const label = t(preparing ? (busy ? 'starting' : 'cancel') : action);
       /* The missing-command hint lives in the name's tooltip, not in a line below. */
       const noCommand = issue === 'noCommand';
       return h('li', { className: 'dpr-row' },
@@ -628,14 +863,14 @@ window.__ModuleLoader__.load({
               state === 'running' && h(RunningDot, { label: t('running') })),
             h('div', { className: 'dpr-row-actions' },
               h('span', { className: hideState ? 'dpr-sr' : 'dpr-state', role: 'status' },
-                h('span', { className: 'dpr-sr' }, `${project.title} `), t(state === 'starting' && project.stage ? project.stage : state)),
-              project.command && h(Hint, { label: t(action) }, h('button', {
+                h('span', { className: 'dpr-sr' }, `${project.title} `), progress(t, state, project)),
+              project.command && h(Hint, { label }, h('button', {
                 className: 'dpr-btn dpr-icon-btn', type: 'button', 'aria-disabled': busy || undefined,
-                'aria-label': `${t(action)} · ${project.title}`,
+                'aria-label': `${label} · ${project.title}`,
                 onClick: () => { if (!busy) void onAction(project, action); },
-              }, preparing ? h('span', { className: 'dpr-spinner', 'aria-hidden': true }) : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
+              }, preparing ? h(RunSpinner) : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
                 action === 'run'
-                  ? h('path', { d: 'M5 3.6a.6.6 0 0 1 .91-.51l6.2 4.4a.62.62 0 0 1 0 1.02l-6.2 4.4a.6.6 0 0 1-.91-.51Z' })
+                  ? h(RunPath)
                   : h('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.25 })))))),
           h('dl', { className: 'dpr-meta' },
             h('div', null,
@@ -681,13 +916,13 @@ window.__ModuleLoader__.load({
           if (!signal.aborted && revision.current === requestedRevision) {
             setProject(current ?? null);
             setIssue(previous => {
-              if (previous === 'unavailable' || previous === 'commandChanged' || previous === 'projectRemoved') return '';
+              if (loadIssues.has(previous) || previous === 'commandChanged' || previous === 'projectRemoved') return '';
               if (previous === 'alreadyRunning' && active.has(current?.state)) return '';
               return previous;
             });
           }
-        } catch {
-          if (!signal.aborted && revision.current === requestedRevision) setIssue('unavailable');
+        } catch (error) {
+          if (!signal.aborted && revision.current === requestedRevision) setIssue(loadIssue(error));
         } finally {
           loading.current = false;
         }
@@ -720,7 +955,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const requestedRun = requestedPreviews.get(tab.signal);
         if (!requestedRun || project === undefined) return;
-        if (project?.runId !== requestedRun || !active.has(project.state) || project.previewUnavailable) {
+        if (project?.runId !== requestedRun || !active.has(project.state) || project.previewUnavailable || project.desktop) {
           requestedPreviews.delete(tab.signal);
         } else if (tab.visible && project.previewUrl) {
           requestedPreviews.delete(tab.signal);
@@ -737,17 +972,27 @@ window.__ModuleLoader__.load({
         setIssue('');
         requestedPreviews.delete(signal);
         try {
-          const [updated] = await query(AbortSignal.any([signal, AbortSignal.timeout(25_000)]), {
-            id: project.id, sessionId, action, command: project.command,
+          const request = step => query(AbortSignal.any([signal, AbortSignal.timeout(25_000)]), {
+            id: project.id, sessionId, action: step, command: project.command,
           });
+          if (action === 'restart') {
+            const [stopped] = await request('stop');
+            if (signal.aborted) return;
+            if (mounted.current) setProject(stopped ?? null);
+            if (stopped?.state !== 'stopped' || stopped.runId !== project.runId) {
+              if (mounted.current) setIssue(stopped?.issue || (stopped ? 'stopFailed' : 'projectRemoved'));
+              return;
+            }
+          }
+          const [updated] = await request(action === 'restart' ? 'run' : action);
           if (!signal.aborted) {
-            if (action === 'run' && active.has(updated?.state) && updated.runId) {
+            if (action !== 'stop' && active.has(updated?.state) && updated.runId) {
               requestedPreviews.set(signal, updated.runId);
             }
             if (mounted.current) setProject(updated ?? null);
           }
         } catch (error) {
-          if (!signal.aborted && mounted.current) setIssue(Object.hasOwn(en, error.message) ? error.message : 'unexpected');
+          if (!signal.aborted && mounted.current) setIssue(actionIssue(error));
         } finally {
           operation.current = false;
           if (!signal.aborted && mounted.current) setBusy('');
@@ -755,38 +1000,51 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const state = busy === 'run' ? 'starting' : busy === 'stop' ? 'stopping' : project?.state;
+      const state = busy === 'run' ? 'starting' : busy ? 'stopping' : project?.state;
       const action = active.has(state) ? 'stop' : 'run';
-      const displayState = (state === 'starting' && project?.stage) || state;
+      const displayState = busy === 'restart' ? 'restarting' : state;
+      const label = t(busy === 'restart' ? 'restarting' : state === 'starting' ? (busy ? 'starting' : 'cancel')
+        : state === 'stopping' ? 'stopping' : action);
       /* Same as the panel: idle and running keep their text for screen readers only. */
-      const hideState = Boolean(displayState) && (state === 'running' || state === 'idle');
+      const hideState = Boolean(displayState) && (state === 'running' || state === 'idle' || busy === 'restart');
       /* A run this card starts still opens its preview once the address is ready;
          the card stays quiet while it waits, so only a real problem shows here. */
       const message = issue || project?.issue || (project?.previewUnavailable ? 'noPreview' : '');
       /* The missing-command hint hangs off the name instead of filling a line below. */
       const noCommand = message === 'noCommand';
+      const canPreview = state === 'running' && project.previewUrl;
       return h('div', { className: 'dpr-guide-entry' },
-        h('div', { className: 'dpr-guide-row' },
-          h('div', { className: 'dpr-guide-main' },
-            h('span', { className: 'dpr-guide-icon' }, h(PreviewIcon)),
-            h('div', { className: 'dpr-guide-item' },
-              h('span', { className: 'dpr-guide-title' },
-                h('span', { className: 'dpr-guide-name', title: project?.title }, project?.title ?? t('guideTitle')),
-                noCommand && h(NoCommandIcon, { label: t('noCommand') }),
-                state === 'running' && h(RunningDot, { label: t('running') })),
-              h('span', { className: 'dpr-guide-meta' },
-                h('span', { className: hideState ? 'dpr-sr' : 'dpr-state', role: 'status' },
-                  displayState ? t(displayState) : t(issue || (project === null ? 'noSessionProject' : 'loading'))),
-                project?.command && h('code', { title: project.command }, project.command)))),
-          project?.command && h('div', { className: 'dpr-guide-actions' },
-            state === 'running' && project.previewUrl && h('button', {
-              className: 'dpr-btn', type: 'button', onClick: () => openPreview(project.previewUrl),
-            }, t('preview')),
-            h('button', {
-              className: 'dpr-btn', type: 'button', 'aria-disabled': Boolean(busy) || state === 'stopping',
-              'aria-label': `${t(action)} · ${project.title}`,
-              onClick: () => { if (!busy && state !== 'stopping') void operate(action); },
-            }, t(action)))),
+        h('span', { className: 'dpr-restore-mark' }, h(ProjectIcon, {
+          key: project?.id ?? sessionId, sessionId, project: project ?? { title: t('guideTitle') },
+        })),
+        h('div', { className: 'dpr-guide-title' },
+          h('span', { className: 'dpr-guide-name' }, project?.title ?? t('guideTitle')),
+          noCommand && h(NoCommandIcon, { label: t('noCommand') }),
+          state === 'running' && h(RunningDot, { label: t('running') })),
+        h('div', { className: 'dpr-guide-meta' },
+          h('span', { className: hideState ? 'dpr-sr' : 'dpr-state', role: 'status' },
+            displayState ? progress(t, displayState, project) : t(issue || (project === null ? 'noSessionProject' : 'loading'))),
+          state !== 'starting' && busy !== 'restart' && project?.command && h('code', null, project.command)),
+        project?.command && h('div', { className: 'dpr-guide-actions' },
+          h('button', {
+            className: 'dpr-btn dpr-restore-run', type: 'button',
+            'aria-disabled': Boolean(busy) || state === 'stopping',
+            'aria-label': label + ' · ' + project.title,
+            onClick: () => { if (!busy && state !== 'stopping') void operate(action); },
+          }, state === 'starting' || state === 'stopping' ? h(RunSpinner) :
+            h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
+              action === 'run' ? h(RunPath) : h('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.25 })),
+          label),
+          canPreview && h('button', {
+            className: 'dpr-btn', type: 'button', onClick: () => openPreview(project.previewUrl),
+          }, h(PreviewIcon, { size: 18 }), t('preview')),
+          state === 'running' && h('button', {
+            className: 'dpr-btn', type: 'button',
+            'aria-label': t('restart') + ' · ' + project.title,
+            onClick: () => void operate('restart'),
+          }, h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none',
+            stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+            h('path', { d: 'M3 4v6h6 M3.4 10a9 9 0 1 1 1.2 7' })), t('restart'))),
         project && message && !noCommand && h('p', { className: 'dpr-guide-feedback', role: 'alert' }, t(message)),
         project?.detail && h('pre', {
           className: 'dpr-trace', tabIndex: 0, role: 'region', 'aria-label': `${project.title} · ${t('log')}`,
