@@ -149,7 +149,8 @@ window.__ModuleLoader__.load({
     const ROW = '[role="treeitem"][data-row-key^="session:"]';
     const STOPPED_PROJECTION = 'projectIconsLatestTurnStopped';
     const STOPPED_ATTRIBUTE = 'data-rsr-stopped';
-    const STOPPED_ROW = `${ROW}:not([aria-description]):has(> :first-child[${STOPPED_ATTRIBUTE}])`
+    // Recolour only Harness's unread marker. A stopped turn alone is not unread.
+    const STOPPED_ROW = `${ROW}:not([aria-description]):has(> :first-child[${STOPPED_ATTRIBUTE}] > [data-state="done"])`
       + ':not(:has(> :first-child [data-state]:not([data-state="done"])))';
     const STOPPED_CELL = `${STOPPED_ROW} > :first-child`;
     /** One workspace (project) row; its leading cell holds the folder glyph. */
@@ -368,10 +369,9 @@ ${ROW} > :first-child:has([data-state]) > [data-state] { flex: none; }
 ${ROW}:has([data-state]:not([data-state="idle"])) > :nth-child(3),
 ${STOPPED_ROW} > :nth-child(3) { display: none !important; }
 
-/* 4. Keep the row's trailing controls ahead of the unread dot. */
-${ROW} > :nth-child(4) { order: 8; }
-
-/* 5. The hover strip can replace the other status markers in place. */
+/* Keep actions at the trailing edge. Dots take space from the title, never
+   from the buttons, including when the menu stays open after pointer leave. */
+${ROW} > :nth-child(4),
 ${ROW} > :nth-child(5) { order: 10; }
 
 /* 6. The unread and stopped dots remain visible beside hover actions. */
