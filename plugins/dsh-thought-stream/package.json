@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "dsh": "0.2.2-rc.5" },
+  "engines": { "dsh": "0.2.2-rc.5 || 0.3.0-rc.2" },
   "description": "把思考过程放进限定高度的自动滚动区域，新内容从底部进入，旧内容从顶部渐隐滚出。",
   "exports": {
     "./package.json": "./package.json",

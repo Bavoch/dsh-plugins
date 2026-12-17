@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Keep the right sidebar open or collapsed with the same tabs when changing sessions in a workspace.",
   "engines": {
-    "dsh": "0.2.2-rc.5"
+    "dsh": "0.2.2-rc.5 || 0.3.0-rc.2"
   },
   "exports": {
     "./package.json": "./package.json",

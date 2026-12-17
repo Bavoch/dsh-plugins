@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "engines": { "dsh": "0.2.2-rc.5" },
+  "engines": { "dsh": "0.2.2-rc.5 || 0.3.0-rc.2" },
   "description": "线数徽章：在每轮回复末尾用绿色新增行数和红色删除行数显示本次改动量。",
   "exports": {
     "./package.json": "./package.json",

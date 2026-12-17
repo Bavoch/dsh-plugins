@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Detect and manage development commands for registered DeepSeek Harness workspaces.",
-  "engines": { "dsh": "0.2.2-rc.5" },
+  "engines": { "dsh": "0.2.2-rc.5 || 0.3.0-rc.2" },
   "exports": {
     ".": "./index.js",
     "./package.json": "./package.json",
@@ -12,7 +12,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "runner.js", "prepare.js", "preview.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "files": ["index.js", "runner.js", "prepare.js", "preview.js", "watch-window.cjs", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {

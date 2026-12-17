@@ -5,7 +5,7 @@
   "type": "module",
   "description": "按项目组织任务并按需关联上下文。",
   "engines": {
-    "dsh": "0.2.2-rc.5"
+    "dsh": "0.2.2-rc.5 || 0.3.0-rc.2"
   },
   "exports": {
     ".": "./index.js",
@@ -38,7 +38,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-storage-domain": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-storage-domain": "0.2.2-rc.5 || 0.3.0-rc.2",
     "zod": "^4.6.6"
   },
   "scripts": {

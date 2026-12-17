@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Pick an element in the desktop Browser preview and quote it in the current conversation.",
   "engines": {
-    "dsh": "0.2.2-rc.5"
+    "dsh": "0.2.2-rc.5 || 0.3.0-rc.2"
   },
   "exports": {
     "./package.json": "./package.json",
