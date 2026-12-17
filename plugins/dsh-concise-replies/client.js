@@ -72,6 +72,19 @@ window.__ModuleLoader__.load({
     };
 
     const STYLE = `
+@keyframes dsh-final-reply-enter {
+  from { opacity: 0.1; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes dsh-followup-wait { 50% { opacity: .55; } }
+
+[data-dsh-followup-reply]:empty { display: none; }
+[data-dsh-followup-reply]:not(:empty) { margin-block-start: 6px; }
+[data-chat-flow-kind="steering"] + :is([data-chat-group-part="response"], [data-chat-flow-kind="assistant-step"]) {
+  --dsh-chat-flow-gap: 6px !important;
+}
+
+[data-dsh-followup-reply],
 [data-dsh-execution-seat] {
   display: flex;
   align-items: center;
@@ -90,6 +103,11 @@ window.__ModuleLoader__.load({
   padding-block: 3px;
   box-sizing: border-box;
   color: var(--dsw-alias-label-secondary);
+}
+[data-dsh-action-transition] { position: relative; display: block; }
+[data-dsh-action-previous] {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  color: var(--dsw-alias-label-secondary); opacity: 0;
 }
 /* Waiting for the user is not work in progress: the label stays still and takes the warning tone. */
 [data-dsh-execution-stage][data-dsh-stage-waiting] { color: var(--dsw-alias-state-warn-primary); }
@@ -287,27 +305,54 @@ svg[data-dsh-todo-marker] {
 
       React.useLayoutEffect(() => {
         const card = source?.closest('[data-composer-card]');
-        const editor = card?.querySelector('[data-composer-input]');
-        setDom(editor ? { card, editor, target: editor.parentElement } : null);
+        if (!card) { setDom(null); return; }
+        let editor;
+        let target;
+        const sync = () => {
+          const next = card.querySelector('[data-composer-input]');
+          if (next === editor && next?.parentElement === target) return;
+          editor = next;
+          target = next?.parentElement;
+          setComposing(false);
+          setDom(editor ? { card, editor, target } : null);
+        };
+        sync();
+        const observer = new MutationObserver(() => {
+          if (!editor || editor.parentElement !== target || !card.contains(editor)) sync();
+        });
+        observer.observe(card, { childList: true, subtree: true });
+        return () => observer.disconnect();
       }, [source, sessionId]);
 
       React.useEffect(() => {
-        if (!available || dismissed === key || dismissedNextTasks.has(key)) return undefined;
+        if (!available || dismissed === key || dismissedNextTasks.has(key) || hint?.key === key) return undefined;
         const controller = new AbortController();
-        let current = true;
-        fetch('/api/dsh-next-task', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sessionId, turn: newest, endSeq: end.seq }), signal: controller.signal,
-        }).then(async response => {
-          if (!response.ok) return;
-          const result = await response.json();
-          if (current && result.endSeq === end.seq && result.turn === newest
-            && typeof result.suggestion === 'string' && result.suggestion.trim()) {
-            setHint({ key, text: result.suggestion });
+        const { signal } = controller;
+        let retry;
+        const request = async attempt => {
+          if (signal.aborted) return;
+          try {
+            const response = await fetch('/api/dsh-next-task', {
+              method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ sessionId, turn: newest, endSeq: end.seq }), signal,
+            });
+            if (response.ok) {
+              const result = await response.json();
+              if (!signal.aborted && result.endSeq === end.seq && result.turn === newest
+                && typeof result.suggestion === 'string' && result.suggestion.trim()) {
+                setHint({ key, text: result.suggestion });
+              }
+              return;
+            }
+            if (![404, 409, 429, 502, 503, 504].includes(response.status)) return;
+          } catch {
+            if (signal.aborted) return;
           }
-        }).catch(() => {});
-        return () => { current = false; controller.abort(); };
-      }, [available, dismissed, key, sessionId, newest, end?.seq]);
+          if (!signal.aborted && attempt === 0) retry = setTimeout(() => request(1), 1800);
+        };
+        void request(0);
+        return () => { clearTimeout(retry); controller.abort(); };
+      }, [available, dismissed, key, sessionId, newest, end?.seq, hint?.key]);
 
       const visible = available && !composing && dismissed !== key && !dismissedNextTasks.has(key)
         && hint?.key === key && dom !== null;
@@ -458,7 +503,7 @@ svg[data-dsh-todo-marker] {
       const tool = liveTool(calls, step);
       if (tool) {
         const activity = toolStage(tool.name);
-        return { phase: tool.phase === 'preparing' ? 'prepareTool' : activity, operation: toolDetail(tool, activity, chinese) };
+        return { callId: tool.callId, phase: tool.phase === 'preparing' ? 'prepareTool' : activity, operation: toolDetail(tool, activity, chinese) };
       }
 
       const block = assistant?.status !== 'interrupted' ? assistant?.blocks.at(-1) : undefined;
@@ -472,6 +517,36 @@ svg[data-dsh-todo-marker] {
       }
       if (step !== undefined) return { phase: 'analyze' };
       return { phase: hasContext ? 'context' : 'prepare' };
+    }
+
+    function ActionTransition({ identity, text, children }) {
+      const previous = React.useRef(null);
+      const current = React.useRef(null);
+      const outgoing = React.useRef(null);
+
+      React.useLayoutEffect(() => {
+        const last = previous.current;
+        previous.current = { identity, text };
+        if (!last || last.identity === identity || last.text === text) return;
+
+        const oldLayer = outgoing.current;
+        const newLayer = current.current;
+        for (const layer of [oldLayer, newLayer]) {
+          for (const animation of layer.getAnimations()) animation.cancel();
+        }
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+        oldLayer.textContent = last.text;
+        oldLayer.animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 110, easing: 'ease-out' });
+        newLayer.animate([
+          { opacity: 0.15, transform: 'translateY(2px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ], { duration: 180, easing: 'cubic-bezier(.2,.65,.3,1)' });
+      }, [identity, text]);
+
+      return h('div', { 'data-dsh-action-transition': '' },
+        h('div', { ref: outgoing, 'aria-hidden': true, 'data-dsh-action-previous': '' }),
+        h('div', { ref: current }, children));
     }
 
     function ExecutionStage({ turn, timelineSteps, todos, calls, useChat, pending, hasQuestion, t }) {
@@ -488,18 +563,26 @@ svg[data-dsh-todo-marker] {
       const active = todos?.find(item => item.status === 'in_progress')?.content;
       const latestStep = timelineSteps.at(-1);
       const step = assistant && assistant.step >= (latestStep?.step ?? -Infinity) ? assistant.step : latestStep?.step;
-      const assistantMatchesTodo = !active || latestStep?.step !== step || latestStep?.data.get(STEP_TODO) === active;
-      const { phase, operation, waiting } = currentExecution({
+      const stepTodo = latestStep?.data.get(STEP_TODO);
+      const assistantMatchesTodo = !active || !stepTodo || latestStep?.step !== step || stepTodo === active;
+      const { phase, operation, waiting, callId } = currentExecution({
         calls, step, stepClosed: latestStep?.step === step && latestStep?.status === 'closed',
         assistant: assistant?.step === step && assistantMatchesTodo ? assistant : undefined,
         retry, hasContext, pending, hasQuestion, chinese,
       });
+      const phaseLabel = t('stage.' + phase);
+      let action = phaseLabel;
+      if (active && operation) action = phaseLabel + (chinese ? ' · ' : ' — ') + operation;
+      if (active && phase === 'reply') {
+        const block = assistant?.blocks.at(-1);
+        if (block?.kind === 'text') action = block.text.trim();
+      }
       // The stage label carries the animation itself: the native shimmer sweep
       // replaces the running spinner, so no separate loading glyph competes with it.
       const label = h('span', {
         'data-dsh-execution-stage': phase,
         'data-dsh-stage-waiting': waiting ? '' : undefined,
-      }, h(TextShimmer, { active: !waiting }, t('stage.' + phase)));
+      }, h(TextShimmer, { active: !waiting }, action));
       // A waiting Turn asks the reader to act, so it takes the bordered card and
       // bubble icon of the answered-question surface instead of a process row.
       const detail = h('div', {
@@ -508,8 +591,9 @@ svg[data-dsh-todo-marker] {
       },
       waiting && h(WaitingIcon),
       h('div', { 'data-dsh-waiting-body': waiting ? '' : undefined },
-        h('div', { role: 'status', 'aria-atomic': 'true' }, label),
-        operation && h('p', { 'data-dsh-execution-operation': '' }, operation)));
+        h('div', { role: 'status', 'aria-atomic': 'true' },
+          active ? h(ActionTransition, { identity: JSON.stringify([step, phase, callId]), text: action }, label) : label),
+        !active && operation && h('p', { 'data-dsh-execution-operation': '' }, operation)));
       return h(React.Fragment, null,
         todos && h(TodoChecklist, { todos, active, detail, t }),
         !active && detail);
@@ -535,6 +619,28 @@ svg[data-dsh-todo-marker] {
           following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
         },
       }, entries.map(entry => h('p', { key: entry.id }, entry.text)));
+    }
+
+    // The host keeps the process row at the start of the turn. Put each
+    // follow-up feed in its native message row, including after a flow remount.
+    function useSteeringRows(seatRef, turn, enabled) {
+      const [rows, setRows] = React.useState([]);
+      React.useLayoutEffect(() => {
+        if (!enabled) return;
+        const flow = seatRef.current?.closest('[data-chat-flow-kind="turn-process"]')?.parentElement;
+        if (!flow) return;
+        const collect = () => {
+          const next = Array.from(flow.querySelectorAll(
+            `:scope > [data-chat-flow-kind="steering"][data-chat-turn="${turn}"]`));
+          setRows(previous => previous.length === next.length && previous.every((row, i) => row === next[i])
+            ? previous : next);
+        };
+        collect();
+        const observer = new MutationObserver(collect);
+        observer.observe(flow, { childList: true });
+        return () => observer.disconnect();
+      }, [enabled, turn, seatRef]);
+      return enabled ? rows : [];
     }
 
     function containsCall(root, callId) {
@@ -623,6 +729,21 @@ svg[data-dsh-todo-marker] {
       const reply = useChat(snapshot => answerKey(snapshot, turnNumber, node.data.answerStep));
       const calls = useTurnNodes(useChat, turnNumber, 'tool-call');
       const publicSteps = useTurnNodes(useChat, turnNumber, 'assistant-step');
+      const steering = useTurnNodes(useChat, turnNumber, 'steering');
+      const seatRef = React.useRef(null);
+      const followupRows = useSteeringRows(seatRef, turnNumber, steering.length > 0);
+      const readNode = useChat(snapshot => snapshot.nodes);
+      const locations = useChat(snapshot => snapshot.locations);
+      const feeds = new Map();
+      if (steering.length) {
+        for (const step of publicSteps) {
+          const assistant = locations.getStep(turnNumber, step.step)
+            .map(key => readNode.get(key)).find(item => item?.kind === 'assistant-step');
+          const owner = steering.findLast(message => message.seq < assistant?.anchorSeq);
+          if (!feeds.has(owner)) feeds.set(owner, []);
+          feeds.get(owner).push(step);
+        }
+      }
       const inbox = useProjection('inbox', view => calls.length === 0 ? undefined : view);
       const question = useProjection('userQuestions', view => view?.active.findLast(({ callId }) =>
         !questionReplyQueued(inbox, callId) && calls.some(({ root }) => containsCall(root, callId))));
@@ -630,6 +751,17 @@ svg[data-dsh-todo-marker] {
       const blockingPending = pending === 'question' && question?.state === 'continued' ? undefined : pending;
       const canReopen = question !== undefined && pending === undefined;
       const showingStage = live && reply === undefined;
+      const turnKey = JSON.stringify([sessionId, turnNumber]);
+      const observedLiveTurn = React.useRef(null);
+      const [enteringReply, setEnteringReply] = React.useState(null);
+      React.useLayoutEffect(() => {
+        if (showingStage) observedLiveTurn.current = turnKey;
+        if (reply === undefined || observedLiveTurn.current !== turnKey) return;
+        observedLiveTurn.current = null;
+        setEnteringReply({ turnKey, reply });
+        const timer = setTimeout(() => setEnteringReply(null), 400);
+        return () => clearTimeout(timer);
+      }, [turnKey, showingStage, reply]);
       const recordedCall = turn?.status === 'closed' && typeof inspectCall === 'function' && !canReopen
         ? calls.find(({ root }) => root.call != null)?.root.callId : undefined;
       const id = React.useId();
@@ -647,21 +779,57 @@ ${rows}[data-chat-group-part="reasoning"],
 ${rows}[data-chat-flow-kind="assistant-step"]${retainReply},
 ${rows}[data-chat-flow-kind="turn-process"]:has([data-dsh-execution-seat][data-quiet]),
 ${seat} > [data-chat-running] { display: none !important; }
+${live ? `
+${seat} > [data-pending-steering]:not(:has(~ [data-pending-steering]))::after {
+  content: ${JSON.stringify(t('followupWaiting'))};
+  align-self: stretch;
+  color: var(--dsw-alias-label-secondary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  ${seat} > [data-pending-steering]:not(:has(~ [data-pending-steering]))::after {
+    animation: dsh-followup-wait 1.4s ease-in-out infinite;
+  }
+}
+${seat}:has(> [data-pending-steering]) :is([data-dsh-execution-live], [data-dsh-turn-todos], [data-dsh-followup-reply] > [role="status"]) { display: none; }
+` : ''}
+${enteringReply?.turnKey === turnKey && enteringReply.reply === reply ? `
+@media (prefers-reduced-motion: no-preference) {
+  ${rows}[data-chat-flow-kind="assistant-step"]${replySelector}:not([data-chat-group-part="reasoning"]) {
+    animation: dsh-final-reply-enter 220ms cubic-bezier(.2,.65,.3,1);
+  }
+}` : ''}
 ${prose} > :where(p, ul, ol, blockquote) { max-inline-size: 76ch; }
 ${prose} p { text-wrap: pretty; }
 ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
 `;
 
+      const latestMessage = steering.at(-1);
+      const liveRow = latestMessage && followupRows.find(row => readNode.get(row.dataset.chatNodeKey)?.data === latestMessage);
+      // The active message owns the single live stage. The native row owns the final answer.
+      const renderProgress = (message, active) => {
+        if (!showingStage) return null;
+        const steps = latestMessage ? feeds.get(message) ?? [] : publicSteps;
+        return h(React.Fragment, null,
+          !todos?.length && h(PublicReplyFeed, { key: `${sessionId}:${turnNumber}`, steps, t }),
+          active && h(ExecutionStage, {
+            turn: turnNumber, timelineSteps: turn.steps, todos, calls, useChat,
+            pending: blockingPending, hasQuestion: question?.state === 'open', t,
+          }));
+      };
+
       return h('div', {
+        ref: seatRef,
         'data-dsh-execution-seat': id,
         'data-quiet': !showingStage && !canReopen && recordedCall === undefined ? '' : undefined,
       },
       h('style', null, styles),
-      showingStage && h(ExecutionStage, {
-        turn: turnNumber, timelineSteps: turn.steps, todos, calls, useChat,
-        pending: blockingPending, hasQuestion: question?.state === 'open', t,
+      renderProgress(undefined, !liveRow),
+      showingStage && followupRows.map(row => {
+        const message = readNode.get(row.dataset.chatNodeKey)?.data;
+        if (!message) return null;
+        return createPortal(h('div', { 'data-dsh-followup-reply': '' },
+          renderProgress(message, row === liveRow)), row, row.dataset.chatNodeKey);
       }),
-      showingStage && h(PublicReplyFeed, { key: `${sessionId}:${turnNumber}`, steps: publicSteps, t }),
       canReopen && h(Button, { size: 'sm', variant: 'ghost', onClick: () => reopenQuestion(question.callId) }, t('openQuestion')),
       recordedCall !== undefined && h(ExecutionRecord, {
         callId: recordedCall, inspectCall, start: turn.start?.time, end: turn.end?.time, t,
@@ -696,6 +864,7 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
           const disposers = [];
           try {
             disposers.push(ctx.locale.register(NS, 'zh', {
+              followupWaiting: '正在等待 AI 回复…',
               liveReplies: 'AI 进展消息',
               stopped: '任务已停止，结果尚未确认。此前的操作可能已生效。',
               interrupted: '任务中断，结果尚未确认。此前的操作可能已生效。',
@@ -740,6 +909,7 @@ ${prose} > :is(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
               'todo.pending': '待处理',
             }));
             disposers.push(ctx.locale.register(NS, 'en', {
+              followupWaiting: 'Waiting for an AI reply…',
               liveReplies: 'AI progress messages',
               stopped: 'The task was stopped before the result was confirmed. Earlier changes may already be in effect.',
               interrupted: 'The task was interrupted. Earlier changes may already be in effect.',

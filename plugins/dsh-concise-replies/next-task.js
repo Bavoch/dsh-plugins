@@ -33,14 +33,20 @@ export function latestTask(events) {
   };
 }
 
-export function parseSuggestion(raw) {
+function decodeSuggestion(raw) {
   let value;
-  try { value = JSON.parse(raw.trim()); } catch { return null; }
+  const textOnly = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu, '$1');
+  try { value = JSON.parse(textOnly); } catch { return undefined; }
   const text = value?.suggestion;
-  if (typeof text !== 'string') return null;
+  if (text === null) return null;
+  if (typeof text !== 'string') return undefined;
   const suggestion = text.trim();
-  if (!suggestion || [...suggestion].length > 80 || /[\r\n\u0000-\u001f\u007f]/u.test(suggestion)) return null;
+  if (!suggestion || [...suggestion].length > 80 || /[\r\n\u0000-\u001f\u007f]/u.test(suggestion)) return undefined;
   return suggestion;
+}
+
+export function parseSuggestion(raw) {
+  return decodeSuggestion(raw) ?? null;
 }
 
 export function installNextTask(ctx) {
@@ -73,11 +79,16 @@ export function installNextTask(ctx) {
         if (chunk.type === 'finish') finish = chunk.reason.kind;
       }
       signal.throwIfAborted();
-      if (finish !== 'stop') return null;
-      return parseSuggestion([...blocks].sort(([a], [b]) => a - b).map(([, text]) => text).join(''));
+      if (finish !== 'stop') {
+        if (!controller.signal.aborted) ctx.logger?.warn?.('next-task: model finish ' + (finish ?? 'missing'));
+        return undefined;
+      }
+      const suggestion = decodeSuggestion([...blocks].sort(([a], [b]) => a - b).map(([, text]) => text).join(''));
+      if (suggestion === undefined) ctx.logger?.warn?.('next-task: invalid model output');
+      return suggestion;
     } catch {
-      // Suggestions are optional; provider failures must not replace the real task result or draft.
-      return null;
+      if (!controller.signal.aborted) ctx.logger?.warn?.(signal.aborted ? 'next-task: timeout' : 'next-task: model request failed');
+      return undefined;
     }
   };
 
@@ -104,7 +115,11 @@ export function installNextTask(ctx) {
         if (active.size >= 4) return json({ suggestion: null }, 429);
         const controller = new AbortController();
         active.set(key, { sessionId, controller });
-        const pending = generate(sessionId, task, controller).finally(() => active.delete(key));
+        // A deliberate null is cacheable. A failed or cancelled request is not.
+        const pending = generate(sessionId, task, controller).then(result => {
+          if (result === undefined || controller.signal.aborted) cache.delete(key);
+          return controller.signal.aborted ? undefined : result;
+        }).finally(() => active.delete(key));
         cache.set(key, pending);
         if (cache.size > MAX_CACHE) {
           const oldest = [...cache.keys()].find(candidate => !active.has(candidate));
@@ -112,9 +127,13 @@ export function installNextTask(ctx) {
         }
       }
       const suggestion = await cache.get(key);
-      if (disposed) return json({ suggestion: null });
+      if (disposed || (latestStarts.get(sessionId) ?? 0) > turn) return json({ suggestion: null }, 409);
+      if (suggestion === undefined) return json({ suggestion: null }, 502);
       return json({ turn, endSeq, suggestion });
-    } catch { return json({ suggestion: null }, 503); }
+    } catch {
+      ctx.logger?.warn?.('next-task: session read failed');
+      return json({ suggestion: null }, 503);
+    }
   };
 
   ctx.on('session/event', (session, event) => {
