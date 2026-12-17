@@ -103,7 +103,7 @@ window.__ModuleLoader__.load({
       let frame = 0;
       let unsubscribe = noop;
 
-      function track(sessionId, sharedId) {
+      function track(sessionId, sharedId, presentation) {
         if (sessionId === selectedId && sharedId === ownerId) return;
         unsubscribe();
         unsubscribe = noop;
@@ -119,7 +119,15 @@ window.__ModuleLoader__.load({
             return;
           }
           const layoutOf = () => store.getSnapshot().bySession[sharedId]?.layout;
-          let restorePending = true;
+          // Width lives on the shared frame. Only the dock mode and visibility
+          // belong to the session; let the destination seed its own content.
+          if (presentation) {
+            if (layoutOf()?.mode !== presentation.mode) store.actions.setMode(sharedId, presentation.mode);
+            if (layoutOf()?.expanded !== presentation.expanded) store.actions.setExpanded(sharedId, presentation.expanded);
+          }
+          // A reused blank must adopt the live tab of the shared dock.
+          // Restoring its previous selection here would switch the dock back.
+          let restorePending = presentation?.source !== sharedId;
           const sync = () => {
             let layout = layoutOf();
             if (!layout) return;
@@ -161,6 +169,25 @@ window.__ModuleLoader__.load({
       const attemptedRestorations = new Set();
       const trackActiveTab = rememberActiveTab(ctx.sidebarRight);
       let native = views.getSnapshot();
+      const workspace = ctx.uiWorkspace;
+      const original = Object.getOwnPropertyDescriptor(workspace, 'openWorkspace');
+      const openWorkspace = workspace.openWorkspace;
+      let pending;
+
+      // Both the shortcut and the workspace button open a fresh or reusable
+      // blank via openWorkspace. Ordinary chat navigation uses openSession.
+      function openBlank(workspaceId, beforeOpen, ...args) {
+        const source = views.getSnapshot().find(view => view.selected)?.sessionId;
+        const layout = ctx.sidebarRight.adopted.get(source)?.store.getSnapshot().bySession[source]?.layout;
+        if (!layout) return openWorkspace.call(this, workspaceId, beforeOpen, ...args);
+        const { expanded, mode } = layout;
+        return openWorkspace.call(this, workspaceId, id => {
+          beforeOpen?.(id);
+          if (!lifetime.signal.aborted && id !== workspace.selection.getSnapshot().sessionId) {
+            pending = { id, source, expanded, mode };
+          }
+        }, ...args);
+      }
 
       function restoreOwner(cwd, ownerId, sessionId) {
         // Wait for the native selection change to finish before navigating again.
@@ -219,7 +246,9 @@ window.__ModuleLoader__.load({
           }
         }
 
-        trackActiveTab(selected?.sessionId, shared?.sessionId);
+        const presentation = selected && pending?.id === selected.sessionId ? pending : undefined;
+        if (selected) pending = undefined;
+        trackActiveTab(selected?.sessionId, shared?.sessionId, presentation);
         if (shared === selected) {
           set(next);
           return;
@@ -232,7 +261,13 @@ window.__ModuleLoader__.load({
 
       views.set = project;
       project(native);
+      workspace.openWorkspace = openBlank;
       return () => {
+        // Cordis may proxy method reads. Compare the actual installed function.
+        if (Object.getOwnPropertyDescriptor(workspace, 'openWorkspace')?.value === openBlank) {
+          if (original) Object.defineProperty(workspace, 'openWorkspace', original);
+          else delete workspace.openWorkspace;
+        }
         trackActiveTab(undefined, undefined);
         views.set = set;
         set(native);
