@@ -10,6 +10,12 @@ window.__ModuleLoader__.load({
     const overlaySlot = 'shell.overlay';
     const panelSelector = '[data-sidebar-right-session][data-sidebar-right-open]';
     const css = `
+      /* BrowserBody shares this placeholder with the idle address prompt.
+         Only suppress the loading text while the browser viewport is busy. */
+      [data-sidebar-right-session] [aria-busy="true"] > [class$="_viewport"][aria-label]
+        + [class$="_placeholder"] > [class$="_start"] {
+        display: none;
+      }
       [data-dockkit-strip]:has(> [data-dsh-browser-tabs-new-host] > .dsh-browser-tabs-new) [data-dockkit-add-tab] {
         display: none;
       }
