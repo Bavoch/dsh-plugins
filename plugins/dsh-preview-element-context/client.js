@@ -68,13 +68,13 @@ window.__ModuleLoader__.load({
     ].join('\n');
     const copy = {
       zh: {
-        pick: '选取元素', hint: '点击网页元素添加引用，按 Esc 退出',
+        pick: '选取元素', hint: '↑ 选父元素，↓ 选子元素，点击引用，Esc 退出',
         loading: '请等待网页加载完成', failed: '无法读取此处的网页元素',
         unavailable: '当前对话暂时无法添加引用', quote: '网页元素',
         page: '页面', frame: '嵌入页面', element: '元素', selector: '定位', text: '文本',
       },
       en: {
-        pick: 'Pick element', hint: 'Click an element to quote it. Press Esc to exit.',
+        pick: 'Pick element', hint: '↑ Parent · ↓ Child · Click to quote · Esc to exit',
         loading: 'Wait for the web page to finish loading.', failed: 'Could not read an element at that position.',
         unavailable: 'The current conversation cannot accept a quote right now.', quote: 'Page element',
         page: 'Page', frame: 'Frame', element: 'Element', selector: 'Selector', text: 'Text',
@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
     };
 
     // Runs inside the existing Browser guest. It reads the DOM without altering the page.
-    function inspectAt(relativeX, relativeY, includeDetails) {
+    function inspectAt(relativeX, relativeY, includeDetails, offset) {
       const { innerWidth: width, innerHeight: height } = window;
       let x = relativeX * width;
       let y = relativeY * height;
@@ -93,7 +93,7 @@ window.__ModuleLoader__.load({
       let originY = 0;
       let scaleX = 1;
       let scaleY = 1;
-      const clip = { left: 0, top: 0, right: width, bottom: height };
+      let clip = { left: 0, top: 0, right: width, bottom: height };
       const frames = [];
       for (let depth = 0; depth <= 12; depth++) {
         while (element.shadowRoot) {
@@ -121,7 +121,8 @@ window.__ModuleLoader__.load({
         const child = childDocument.elementFromPoint(childX, childY);
         if (!child) break;
 
-        if (includeDetails) frames.push(selectorFor(element).slice(0, 360));
+        frames.push({ element, originX, originY, scaleX, scaleY, clip });
+        clip = { ...clip };
         originX += left * scaleX;
         originY += top * scaleY;
         scaleX *= ratioX;
@@ -136,7 +137,25 @@ window.__ModuleLoader__.load({
       }
 
       // Pointing at a card's image or title should capture the clickable card.
-      element = element.closest('button, a[href], [role="button"], [role="link"]') ?? element;
+      const initial = element.closest('button, a[href], [role="button"], [role="link"]') ?? element;
+      // Follow the hit branch so Down retraces Up, even across shadow and frame boundaries.
+      const path = [];
+      let depth = frames.length;
+      for (let node = element; node;) {
+        const rect = node.getBoundingClientRect();
+        if (rect.width && rect.height) path.push({ node, depth });
+        node = node.parentElement ?? node.getRootNode().host;
+        if (!node && depth) node = frames[--depth].element;
+      }
+      if (!path.length) return null;
+      const start = Math.max(0, path.findIndex(entry => entry.node === initial));
+      const index = Math.max(0, Math.min(path.length - 1, start + offset));
+      const selected = path[index];
+      element = selected.node;
+      if (selected.depth < frames.length) {
+        ({ originX, originY, scaleX, scaleY, clip } = frames[selected.depth]);
+        frames.length = selected.depth;
+      }
       const bounds = element.getBoundingClientRect();
       const result = {
         left: Math.max(clip.left, originX + bounds.left * scaleX) / width,
@@ -144,7 +163,7 @@ window.__ModuleLoader__.load({
         right: Math.min(clip.right, originX + bounds.right * scaleX) / width,
         bottom: Math.min(clip.bottom, originY + bounds.bottom * scaleY) / height,
       };
-      if (!includeDetails) return result;
+      if (!includeDetails) return { ...result, min: -start, max: path.length - 1 - start };
 
       function selectorFor(node) {
         const segments = [];
@@ -180,7 +199,7 @@ window.__ModuleLoader__.load({
         selector: selectorFor(element).slice(0, 480),
         title: normalize(document.title, 150),
         frameAddress: frames.length ? element.ownerDocument.URL : '',
-        frameSelector: frames.join(' → ').slice(0, 480),
+        frameSelector: frames.map(frame => selectorFor(frame.element).slice(0, 360)).join(' → ').slice(0, 480),
         text: normalize(visibleText, 600)
           || normalize(element.getAttribute('aria-label') || element.getAttribute('alt'), 600),
       };
@@ -253,7 +272,22 @@ window.__ModuleLoader__.load({
         const state = lifetime.current;
         state.stopped = false;
         const cancel = () => finish();
-        const escape = event => {
+        const keydown = event => {
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            const pointer = state.pointer;
+            if (!pointer || state.picking || event.isComposing || event.altKey || event.ctrlKey ||
+                event.metaKey || event.shiftKey || event.target?.isContentEditable ||
+                event.target?.matches?.('input, textarea, select')) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const delta = event.key === 'ArrowUp' ? 1 : -1;
+            const offset = Math.max(pointer.min, Math.min(pointer.max, pointer.offset + delta));
+            if (offset !== pointer.offset) {
+              state.pointer = { ...pointer, offset };
+              scheduleHover();
+            }
+            return;
+          }
           if (event.key !== 'Escape') return;
           event.preventDefault();
           event.stopImmediatePropagation();
@@ -270,7 +304,7 @@ window.__ModuleLoader__.load({
         });
         const controller = new AbortController();
         const options = { signal: controller.signal };
-        window.addEventListener('keydown', escape, { ...options, capture: true });
+        window.addEventListener('keydown', keydown, { ...options, capture: true });
         frame.addEventListener('did-start-navigation', navigate, options);
         frame.addEventListener('did-navigate-in-page', navigate, options);
         frame.addEventListener('render-process-gone', cancel, options);
@@ -286,13 +320,22 @@ window.__ModuleLoader__.load({
       function point(event) {
         const { left, top, width, height } = frame.getBoundingClientRect();
         if (!width || !height) return null;
-        return [(event.clientX - left) / width, (event.clientY - top) / height];
+        const previous = lifetime.current.pointer;
+        // Ignore small hand movements while clicking a keyboard-adjusted selection.
+        if (previous?.offset && Math.hypot(event.clientX - previous.clientX, event.clientY - previous.clientY) <= 4) {
+          return previous;
+        }
+        return {
+          clientX: event.clientX, clientY: event.clientY,
+          x: (event.clientX - left) / width, y: (event.clientY - top) / height,
+          offset: 0, min: -Infinity, max: Infinity,
+        };
       }
 
-      function inspect([x, y], details) {
-        // Event coordinates are the only inputs interpolated into the fixed guest script.
+      function inspect({ x, y, offset }, details) {
+        if (!Number.isSafeInteger(offset)) return null;
         if (![x, y].every(value => Number.isFinite(value) && value >= 0 && value < 1)) return null;
-        return frame.executeJavaScript('(' + inspectAt.toString() + ')(' + x + ',' + y + ',' + details + ')');
+        return frame.executeJavaScript('(' + inspectAt.toString() + ')(' + x + ',' + y + ',' + details + ',' + offset + ')');
       }
 
       function scheduleHover() {
@@ -305,7 +348,14 @@ window.__ModuleLoader__.load({
           state.busy = true;
           try {
             const result = await inspect(current, false);
-            if (!state.stopped && !state.picking && state.pointer) setBox(result);
+            if (!state.stopped && !state.picking && state.pointer) {
+              if (result && state.pointer === current) {
+                current.min = result.min;
+                current.max = result.max;
+                current.offset = Math.max(result.min, Math.min(result.max, current.offset));
+              }
+              if (state.pointer === current || (!current.offset && !state.pointer.offset)) setBox(result);
+            }
           } catch {
             if (!state.stopped) setBox(null);
           } finally {
