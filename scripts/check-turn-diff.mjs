@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,rm,symlink} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createChangeTracker,lineChanges,recordedOperations} from '../plugins/dsh-turn-diff/change-tracker.js';
 import {apply} from '../plugins/dsh-turn-diff/index.js';
-const exec=promisify(execFile);
 assert.deepEqual(lineChanges('a\nb\nc\n','a\nx\nc\n'),{added:1,deleted:1});
 assert.deepEqual(lineChanges('a\nb\nc\n','c\na\nb\n'),{added:1,deleted:1});
 assert.deepEqual(lineChanges('a\nb\n',''),{added:0,deleted:2});
@@ -19,7 +16,7 @@ try{
  tracker.start('s1',1);
  await tracker.around({name:'plugin_manager',arguments:{action:'remove_bundle',target:'@local/preview'},agent:{session}},async()=>writeFile(join(profile,'package.json'),'{"dependencies":{}}\n'));
  const command=`cd ${external} && rm -rf preview`;
- await tracker.around({name:'bash',arguments:{command},agent:{session}},async()=>{await exec('rm',['-rf',plugin]);});
+ await tracker.around({name:'bash',arguments:{command},agent:{session}},async()=>{assert.equal(resolve(plugin),join(root,'outside','plugins','preview'));await rm(plugin,{recursive:true});});
  let stats=await tracker.stats('s1',1);assert.equal(stats.total,3);assert.equal(stats.added,1);assert.equal(stats.deleted,5);assert(stats.files.some(f=>f.path.endsWith('client.js')&&f.deleted===3));
  await tracker.end('s1');await tracker.clear();const loaded=createChangeTracker({profileDir:profile,storageFile:store});assert.equal((await loaded.stats('s1',1)).deleted,5);
  const file=join(cwd,'existing.js');await writeFile(file,'user existing work\n');loaded.start('s1',2);const actor={name:'write',arguments:{file_path:file},agent:{session}};

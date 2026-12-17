@@ -41,7 +41,7 @@ export function changeTargets(exec, profileDir) {
   const add = path => {
     if (typeof path !== 'string' || !path || /[\n\r\0$`*?]/u.test(path)) return;
     const absolute = isAbsolute(path) ? resolve(path) : typeof cwd === 'string' ? resolve(cwd, path) : null;
-    if (absolute && absolute !== homedir() && absolute !== '/' && absolute !== tmpdir()
+    if (absolute && absolute !== homedir() && absolute !== dirname(absolute) && absolute !== tmpdir()
       && !inside(tmpdir(), absolute) && !inside('/tmp', absolute) && !inside('/private/tmp', absolute)) paths.add(absolute);
   };
   for (const key of ['file_path', 'path', 'cwd']) add(args[key]);
@@ -49,6 +49,9 @@ export function changeTargets(exec, profileDir) {
   if (typeof command === 'string') {
     // Read literal paths only; never evaluate shell substitutions or command text.
     for (const match of command.matchAll(/(?:"(\/[^"\n]+)"|'(\/[^'\n]+)'|(?<![\w:/])(\/[^\s"'`|&;()<>{}\\]+))/gu)) add(match[1] ?? match[2] ?? match[3]);
+    if (process.platform === 'win32') {
+      for (const match of command.matchAll(/(?:^|\s)(?:"([A-Za-z]:[\\/][^"\r\n]+)"|'([A-Za-z]:[\\/][^'\r\n]+)'|([A-Za-z]:[\\/][^\s"'|&;()<>{}]+))/gu)) add(match[1] ?? match[2] ?? match[3]);
+    }
     if (typeof cwd === 'string') add(cwd);
   }
   if (exec.name === 'plugin_manager' && profileDir) {
