@@ -1,3 +1,6 @@
 - insert:
     - id: queue-expanded
       name: '@local/dsh-queue-expanded'
+- id: ui-conversation
+  config:
+    busyEnter: queue

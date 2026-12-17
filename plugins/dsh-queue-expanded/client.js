@@ -61,8 +61,22 @@ ${DOCK} ul[hidden] {
           // The public action always queues and retains native draft/attachment acceptance and retry.
           inputActions.submit();
         };
+        // Accelerated Enter can promote the entire queue when the editor is empty.
+        // Leave promotion to the chosen queue row, including with an empty draft.
+        const guardSteeringShortcut = event => {
+          if (!current.current.session.running || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)
+            || event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229
+            || !(event.target instanceof Element)
+            || !event.target.closest('textarea, [contenteditable="true"], [contenteditable="plaintext-only"]')) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        };
+        card.addEventListener('keydown', guardSteeringShortcut, true);
         card.addEventListener('click', send, true);
-        return () => card.removeEventListener('click', send, true);
+        return () => {
+          card.removeEventListener('keydown', guardSteeringShortcut, true);
+          card.removeEventListener('click', send, true);
+        };
       }, [source]);
       return React.createElement('span', { ref: setSource, hidden: true, 'aria-hidden': 'true' });
     }
