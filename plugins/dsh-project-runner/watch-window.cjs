@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process');
 const { join } = require('node:path');
 
 if (process.platform === 'win32' && process.env.DSH_WINDOW_RUN_ID) {
-  const script = `
+  const script = String.raw`
     $ErrorActionPreference = 'Stop'
     Add-Type -Name Window -Namespace Runner -MemberDefinition @'
       [System.Runtime.InteropServices.DllImport("user32.dll")]

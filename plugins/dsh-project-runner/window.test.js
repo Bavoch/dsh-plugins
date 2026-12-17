@@ -3,6 +3,8 @@ import test from 'node:test';
 import { join, dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ProjectRunner } from './runner.js';
+import { createServer } from 'node:http';
+import { waitForPreview } from './preview.js';
 
 async function launch(t) {
   const npm = process.env.npm_execpath || join(dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm');
@@ -30,7 +32,7 @@ async function launch(t) {
   assert.equal(status().state, 'starting');
   assert.equal(status().previewUrl, undefined);
   return { done, status, exit: processExit.resolve, stop: () => runner.stop(workspace.id),
-    show: () => { output += '[dsh-window-ready] current http://localhost:5118/\n'; } };
+    show: (address = 'http://localhost:5118/') => { output += '[dsh-window-ready] current ' + address + '\n'; } };
 }
 
 test('only the current window can complete a desktop launch', { timeout: 5000 }, async t => {
@@ -46,6 +48,30 @@ test('early clean exit without a window fails startup', { timeout: 5000 }, async
   app.exit({ exitCode: 0 });
   await app.done;
   assert.equal(app.status().state, 'failed');
+});
+
+test('visible native launcher does not need a web preview', { timeout: 5000 }, async t => {
+  const app = await launch(t);
+  app.show('-');
+  await app.done;
+  assert.equal(app.status().state, 'running');
+  assert.equal(app.status().previewUrl, undefined);
+});
+
+test('web startup waits through HTTP 503 and remembers the advertised URL', { timeout: 5000 }, async t => {
+  let hits = 0;
+  let output;
+  const server = createServer((_, response) => {
+    output = '';
+    response.writeHead(++hits === 1 ? 503 : 200).end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const address = 'http://127.0.0.1:' + server.address().port + '/';
+  output = 'Local: ' + address;
+  const handle = { done: new Promise(() => {}), collected: { stdout: { readFrom: () => ({ text: output }) } } };
+  assert.equal(await waitForPreview(handle, t.signal), address);
+  assert.equal(hits, 2);
 });
 
 test('stopping during startup ignores late window notifications', { timeout: 5000 }, async t => {
