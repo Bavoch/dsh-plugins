@@ -1003,7 +1003,7 @@ window.__ModuleLoader__.load({
       const state = busy === 'run' ? 'starting' : busy ? 'stopping' : project?.state;
       const action = active.has(state) ? 'stop' : 'run';
       const displayState = busy === 'restart' ? 'restarting' : state;
-      const label = t(busy === 'restart' ? 'restarting' : state === 'starting' ? (busy ? 'starting' : 'cancel')
+      const label = t(busy === 'restart' ? 'restarting' : state === 'starting' ? 'starting'
         : state === 'stopping' ? 'stopping' : action);
       /* Same as the panel: idle and running keep their text for screen readers only. */
       const hideState = Boolean(displayState) && (state === 'running' || state === 'idle' || busy === 'restart');
@@ -1028,13 +1028,16 @@ window.__ModuleLoader__.load({
         project?.command && h('div', { className: 'dpr-guide-actions' },
           h('button', {
             className: 'dpr-btn dpr-restore-run', type: 'button',
-            'aria-disabled': Boolean(busy) || state === 'stopping',
+            disabled: Boolean(busy) || state === 'starting' || state === 'stopping',
             'aria-label': label + ' · ' + project.title,
             onClick: () => { if (!busy && state !== 'stopping') void operate(action); },
           }, state === 'starting' || state === 'stopping' ? h(RunSpinner) :
             h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
               action === 'run' ? h(RunPath) : h('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.25 })),
           label),
+          state === 'starting' && !busy && h('button', {
+            className: 'dpr-btn', type: 'button', onClick: () => void operate('stop'),
+          }, t('cancel')),
           canPreview && h('button', {
             className: 'dpr-btn', type: 'button', onClick: () => openPreview(project.previewUrl),
           }, h(PreviewIcon, { size: 18 }), t('preview')),
