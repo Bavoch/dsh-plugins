@@ -11,8 +11,9 @@
  *
  * The route rides Connection's `/api` Fetch channel, which admits only
  * authenticated browser or API peers and applies the Host/Origin checks before
- * this handler runs. It answers only GET and returns one path.
+ * this handler runs. The separate GitHub route requires an authenticated owner.
  */
+import { githubRoute } from './github.js';
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { homedir, platform } from 'node:os';
@@ -22,7 +23,7 @@ import path from 'node:path';
 const name = '@local/general-session-picker';
 
 /** The route rides the authenticated Connection Fetch channel. */
-const inject = ['connection'];
+const inject = ['connection', 'connection.authentication'];
 
 /** The `/api` Fetch route the Client reads the directory from. */
 const ROUTE_PATH = '/api/general-workspace';
@@ -78,6 +79,7 @@ async function documentsDirectory() {
  * @param ctx - Host context carrying the Connection service.
  */
 export function apply(ctx) {
+  ctx.effect(() => ctx.connection.fetch.register(githubRoute(ctx)), 'general-session-picker: GitHub repositories');
   ctx.effect(() => ctx.connection.fetch.register({
     path: ROUTE_PATH,
     methods: ['GET'],
