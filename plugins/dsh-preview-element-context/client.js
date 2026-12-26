@@ -425,7 +425,10 @@ window.__ModuleLoader__.load({
     function BrowserPicker({ frame, active, setActive, insert, canInsert, t }) {
       const [notice, setNotice] = useState('');
       const [buttonHost, setButtonHost] = useState(null);
-      const toolbar = frame.closest(TAB_BODY)?.querySelector('form');
+      const tab = frame.closest(TAB_BODY);
+      const forms = [...(tab?.querySelectorAll('form') ?? [])].filter(form =>
+        form.closest(TAB_BODY) === tab && form.querySelector('input:not([type="hidden"])'));
+      const toolbar = forms.length === 1 ? forms[0] : null;
       const host = frame.parentElement?.parentElement;
       const page = active?.frame === frame ? active.page : null;
       const finish = useCallback((message = '') => {
@@ -433,13 +436,14 @@ window.__ModuleLoader__.load({
         setNotice(message);
       }, [frame, setActive]);
       useLayoutEffect(() => {
-        // rc.5 places the external-browser control immediately after the address box.
-        const addressBox = toolbar?.querySelector('input')?.parentElement;
-        const externalButton = addressBox?.nextElementSibling;
-        if (addressBox?.parentElement !== toolbar || externalButton?.localName !== 'button') return;
+        const input = toolbar?.querySelector('input:not([type="hidden"])');
+        if (!input || input.form !== toolbar) return;
+        let box = input;
+        while (box.parentElement && box.parentElement !== toolbar) box = box.parentElement;
+        if (box.parentElement !== toolbar) return;
         const anchor = document.createElement('span');
         anchor.className = 'dsh-preview-pick-anchor';
-        externalButton.before(anchor);
+        box.after(anchor);
         setButtonHost(anchor);
         return () => anchor.remove();
       }, [toolbar]);
@@ -455,7 +459,7 @@ window.__ModuleLoader__.load({
         if (page) { finish(); return; }
         if (!canInsert()) { setNotice('unavailable'); return; }
         const url = getPageUrl(frame);
-        if (!url || frame.isLoading()) { setNotice('loading'); return; }
+        if (!url || typeof frame.executeJavaScript !== 'function' || typeof frame.isLoading !== 'function' || frame.isLoading()) { setNotice('loading'); return; }
         setNotice('');
         setActive({ frame, page: url });
       }

@@ -1,15 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain';
-import { z } from 'zod';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { publicConversation, parseRelated, parseContinuation, selectedContext } from './project-context.js';
 
-const record = z.object({ id: z.string(), workspaceId: z.string(), title: z.string(), prompt: z.string(),
-  sessionId: z.string().nullable(), requestId: z.string(), state: z.enum(['starting', 'sent', 'uncertain']),
-  related: z.array(z.string()), createdAt: z.number(), followRequestId: z.string().optional() });
-export const projectDomain = defineDomain({ name: 'dsh_project_tasks', version: 1, tables: { tasks: domainTable(record) } });
+// Linked plugins live outside the application. Use the host's schema library
+// and storage implementation together to avoid loading two incompatible copies.
+export function createProjectDomain() {
+  const load = createRequire(process.env.DSH_INSTALL_DIR
+    ? join(process.env.DSH_INSTALL_DIR, 'package.json') : import.meta.url);
+  const { defineDomain, domainTable } = load('@deepseek-ai/dsh-storage-domain');
+  const { z } = load('zod');
+  const record = z.object({ id: z.string(), workspaceId: z.string(), title: z.string(), prompt: z.string(),
+    sessionId: z.string().nullable(), requestId: z.string(), state: z.enum(['starting', 'sent', 'uncertain']),
+    related: z.array(z.string()), createdAt: z.number(), followRequestId: z.string().optional() });
+  return defineDomain({ name: 'dsh_project_tasks', version: 1, tables: { tasks: domainTable(record) } });
+}
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 
-export async function installProjectTasks(ctx) {
+export async function installProjectTasks(ctx, projectDomain = createProjectDomain()) {
   const domain = await ctx.storageDomain.open(projectDomain);
   const table = domain.table('tasks');
   const inflight = new Map();

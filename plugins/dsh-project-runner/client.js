@@ -10,6 +10,8 @@ window.__ModuleLoader__.load({
     const iconRoute = '/api/project-icon';
     const providerId = '@local/dsh-project-runner';
     const changes = new EventTarget();
+    let connection;
+    const canPoll = () => !document.hidden && (!connection || connection.getSnapshot() === 'connected');
     const requestedPreviews = new WeakMap();
     const zh = {
       cancel: '取消启动', waitingForServer: '等待服务响应', serverDelayed: '服务尚未就绪，继续等待中',
@@ -287,19 +289,23 @@ window.__ModuleLoader__.load({
       const targets = [];
       for (const section of document.querySelectorAll('[data-sidebar-right-session] section[aria-label]')) {
         if (section.getAttribute('aria-label') !== restoreLabel || section.closest('[hidden], [aria-hidden="true"]')) continue;
-        const button = section.querySelector(':scope > button');
-        const address = section.querySelector(':scope > p:last-of-type')?.textContent;
+        // Our Run portal shares this section. Counting it would unmount it on every other frame.
+        const buttons = section.querySelectorAll('button:not(.dpr-restore-run)');
+        if (buttons.length !== 1) continue;
+        const button = buttons[0];
+        const address = section.querySelector('p:last-of-type')?.textContent?.trim();
         const origin = localPreviewOrigin(address);
         const sessionId = section.closest('[data-sidebar-right-session]').dataset.sidebarRightSession;
         if (button && origin && sessionId) targets.push({ section, button, address, origin, sessionId, disabled: button.disabled });
       }
       // A failed navigation has a status banner beside the viewport instead of
       // a restore section. Keep the native address form and webview mounted.
-      for (const failure of document.querySelectorAll('[data-sidebar-right-session] [role="status"][class$="_failure"]')) {
+      for (const failure of document.querySelectorAll('[data-sidebar-right-session] [role="status"], [data-sidebar-right-session] [role="alert"]')) {
         if (!/\bERR_CONNECTION_REFUSED\b/.test(failure.textContent) || failure.closest('[hidden], [aria-hidden="true"]')) continue;
         const body = failure.parentElement;
         const input = body.querySelector(':scope > form input');
-        const viewport = body.querySelector(':scope > [aria-busy="false"] > [class$="_viewport"]');
+        const viewport = body.querySelector(':scope > [aria-busy="false"] > [id][aria-label]')
+          ?? body.querySelector(':scope > [aria-busy="false"] > [class$="_viewport"]');
         const address = input?.value;
         const origin = localPreviewOrigin(address);
         const sessionId = failure.closest('[data-sidebar-right-session]').dataset.sidebarRightSession;
@@ -316,7 +322,13 @@ window.__ModuleLoader__.load({
         return project;
       };
       let project = await read();
-      if (!active.has(project.state)) {
+      if (allowStart && project.state === 'running' && project.previewUrl && !project.desktop) {
+        [project] = await query(AbortSignal.any([signal, AbortSignal.timeout(25_000)]), {
+          id: project.id, sessionId, action: 'recoverPreview', runId: project.runId, command: project.command,
+        });
+        changes.dispatchEvent(new Event('change'));
+        if (!project) throw new Error('projectRemoved');
+      } else if (!active.has(project.state)) {
         if (!allowStart) return;
         if (!project.command) throw new Error(project.issue ?? 'noCommand');
         try {
@@ -335,9 +347,9 @@ window.__ModuleLoader__.load({
       while (project && (project.state === 'starting' || project.state === 'running')) {
         signal.throwIfAborted();
         if (localPreviewOrigin(project.previewUrl)) return project.previewUrl;
-        if (project.previewUrl || project.previewUnavailable || project.stage === 'serverDelayed'
+        if (project.previewUrl || project.previewUnavailable
           || (project.desktop && project.state === 'running')) throw new Error('noPreview');
-        onStarting?.();
+        onStarting?.(project);
         await new Promise(resolve => window.setTimeout(resolve, 750));
         signal.throwIfAborted();
         project = await read();
@@ -408,7 +420,7 @@ window.__ModuleLoader__.load({
         setStarting(true);
         setIssue('');
         try {
-          const url = await runSavedPreview(target.sessionId, controller.signal, true);
+          const url = await runSavedPreview(target.sessionId, controller.signal, true, setStarting);
           if (!controller.signal.aborted && !showSavedPreview(target, url)) setIssue('previewFailed');
         } catch (error) {
           if (!controller.signal.aborted) setIssue(actionIssue(error));
@@ -422,10 +434,10 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'dpr-refused' },
         h('span', { className: 'dpr-restore-mark' }, h(ProjectIcon, { project, sessionId: target.sessionId })),
         h('strong', null, project.title),
-        h('button', { className: 'dpr-btn dpr-restore-run', type: 'button', disabled: starting,
+        h('button', { className: 'dpr-btn dpr-restore-run', type: 'button', disabled: Boolean(starting),
           'aria-live': 'polite', onClick: () => void run() },
           starting ? h(RunSpinner) : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true }, h(RunPath)),
-          t(starting ? 'starting' : issue ? 'retryRun' : 'run')),
+          starting ? t(starting.stage || 'starting') : t(issue ? 'retryRun' : 'run')),
         issue && h('p', { className: 'dpr-guide-feedback', role: 'alert' }, t(issue)));
     }
 
@@ -449,14 +461,14 @@ window.__ModuleLoader__.load({
       React.useLayoutEffect(() => {
         if (target.disabled) return;
         const refresh = async () => {
-          if (operation.current) return;
+          if (operation.current || !canPoll()) return;
           check.current?.abort();
           const controller = new AbortController();
           check.current = controller;
           const { signal } = controller;
           try {
-            const ready = await runSavedPreview(target.sessionId, signal, false, () => {
-              setStarting(true);
+            const ready = await runSavedPreview(target.sessionId, signal, false, current => {
+              setStarting(current);
               setChecking(false);
             });
             if (ready && !signal.aborted && target.button.isConnected && !target.button.disabled
@@ -474,9 +486,11 @@ window.__ModuleLoader__.load({
           }
         };
         changes.addEventListener('change', refresh);
+        document.addEventListener('visibilitychange', refresh);
         void refresh();
         return () => {
           changes.removeEventListener('change', refresh);
+          document.removeEventListener('visibilitychange', refresh);
           check.current?.abort();
         };
       }, [target.button, target.address, target.sessionId, target.disabled]);
@@ -489,7 +503,7 @@ window.__ModuleLoader__.load({
         setStarting(true);
         setIssue('');
         try {
-          const readyAddress = await runSavedPreview(target.sessionId, controller.signal, true);
+          const readyAddress = await runSavedPreview(target.sessionId, controller.signal, true, setStarting);
           if (controller.signal.aborted) return;
           const opened = showSavedPreview(target, readyAddress);
           if (!opened && target.button.isConnected) setIssue('previewFailed');
@@ -501,14 +515,14 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const label = t(starting ? 'starting' : issue ? 'retryRun' : 'run');
+      const label = starting ? t(starting.stage || 'starting') : t(issue ? 'retryRun' : 'run');
       return h(React.Fragment, null,
         h('span', { className: 'dpr-restore-mark' }, h(ProjectIcon, {
           project: { title: title && title !== target.address ? title : t('guideTitle') },
           sessionId: target.sessionId,
         })),
         !checking && h('button', {
-          className: 'dpr-btn dpr-restore-run', type: 'button', disabled: starting, onClick: () => void run(),
+          className: 'dpr-btn dpr-restore-run', type: 'button', disabled: Boolean(starting), onClick: () => void run(),
           'aria-live': 'polite', 'aria-atomic': true, title: issue ? t(issue) : undefined,
           'aria-description': issue ? t(issue) : undefined,
         }, starting ? h(RunSpinner) :
@@ -785,16 +799,23 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const lifetime = new AbortController();
         controller.current = lifetime;
-        void refresh(lifetime.signal);
-        const update = () => void refresh(lifetime.signal);
+        const update = () => { if (canPoll()) void refresh(lifetime.signal); };
+        update();
         changes.addEventListener('change', update, { signal: lifetime.signal });
-        const timer = window.setInterval(update, 1_000);
+        document.addEventListener('visibilitychange', update, { signal: lifetime.signal });
         return () => {
-          window.clearInterval(timer);
           request.current = undefined;
           lifetime.abort();
         };
       }, [refresh]);
+
+      const launching = projects?.some(item => item.state === 'starting' || item.state === 'stopping');
+      React.useEffect(() => {
+        const timer = window.setInterval(() => {
+          if (canPoll()) void refresh(controller.current?.signal);
+        }, launching ? 1000 : 5000);
+        return () => window.clearInterval(timer);
+      }, [refresh, launching]);
 
       async function act(project, action) {
         const signal = controller.current?.signal;
@@ -928,19 +949,21 @@ window.__ModuleLoader__.load({
         }
       }, [sessionId]);
 
+      const launching = project?.state === 'starting' || project?.state === 'stopping';
       React.useEffect(() => {
         if (!tab.visible) return;
         const lifetime = new AbortController();
         const signal = AbortSignal.any([tab.signal, lifetime.signal]);
-        const refresh = () => void readProject(signal);
+        const refresh = () => { if (canPoll()) void readProject(signal); };
         refresh();
         changes.addEventListener('change', refresh, { signal });
-        const timer = window.setInterval(refresh, 1_000);
+        document.addEventListener('visibilitychange', refresh, { signal });
+        const timer = window.setInterval(refresh, launching ? 1000 : 5000);
         return () => {
           lifetime.abort();
           window.clearInterval(timer);
         };
-      }, [tab.visible, tab.signal, readProject]);
+      }, [tab.visible, tab.signal, readProject, launching]);
 
       function openPreview(url) {
         try {
@@ -1003,7 +1026,7 @@ window.__ModuleLoader__.load({
       const state = busy === 'run' ? 'starting' : busy ? 'stopping' : project?.state;
       const action = active.has(state) ? 'stop' : 'run';
       const displayState = busy === 'restart' ? 'restarting' : state;
-      const label = t(busy === 'restart' ? 'restarting' : state === 'starting' ? 'starting'
+      const label = t(busy === 'restart' ? 'restarting' : state === 'starting' ? (busy ? 'starting' : 'cancel')
         : state === 'stopping' ? 'stopping' : action);
       /* Same as the panel: idle and running keep their text for screen readers only. */
       const hideState = Boolean(displayState) && (state === 'running' || state === 'idle' || busy === 'restart');
@@ -1028,16 +1051,13 @@ window.__ModuleLoader__.load({
         project?.command && h('div', { className: 'dpr-guide-actions' },
           h('button', {
             className: 'dpr-btn dpr-restore-run', type: 'button',
-            disabled: Boolean(busy) || state === 'starting' || state === 'stopping',
+            disabled: Boolean(busy) || state === 'stopping',
             'aria-label': label + ' · ' + project.title,
             onClick: () => { if (!busy && state !== 'stopping') void operate(action); },
           }, state === 'starting' || state === 'stopping' ? h(RunSpinner) :
             h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
               action === 'run' ? h(RunPath) : h('rect', { x: 4, y: 4, width: 8, height: 8, rx: 1.25 })),
           label),
-          state === 'starting' && !busy && h('button', {
-            className: 'dpr-btn', type: 'button', onClick: () => void operate('stop'),
-          }, t('cancel')),
           canPreview && h('button', {
             className: 'dpr-btn', type: 'button', onClick: () => openPreview(project.previewUrl),
           }, h(PreviewIcon, { size: 18 }), t('preview')),
@@ -1056,8 +1076,12 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'connection'],
       apply(ctx) {
+        connection = ctx.get('connection').state;
+        ctx.effect(() => connection?.subscribe(() => {
+          if (canPoll()) changes.dispatchEvent(new Event('change'));
+        }) ?? (() => {}), 'project-runner: refresh after reconnect');
         ctx.effect(() => ctx.locale.register(id, { zh, en }), 'project-runner: locale');
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: id, locale: id }, Panel));
         const t = ctx.locale.bind(id);

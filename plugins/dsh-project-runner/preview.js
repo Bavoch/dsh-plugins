@@ -1,3 +1,4 @@
+import { createConnection } from 'node:net';
 import { get as httpGet } from 'node:http';
 import { get as httpsGet } from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -28,6 +29,24 @@ export function previewCandidates(text) {
   return [...urls].reverse();
 }
 
+// Only a refused local socket proves the server is gone. Slow responses,
+// HTTP errors and ambiguous network failures must never trigger a restart.
+export function previewRefused(address) {
+  const url = new URL(address);
+  if (!localHosts.has(url.hostname)) return false;
+  return new Promise(resolve => {
+    const socket = createConnection({
+      host: url.hostname.replace(/^\[|\]$/g, ''),
+      port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
+    });
+    const finish = refused => { socket.destroy(); resolve(refused); };
+    socket.once('connect', () => finish(false));
+    socket.once('error', error => finish(error.code === 'ECONNREFUSED'
+      && (!error.errors || error.errors.every(item => item.code === 'ECONNREFUSED'))));
+    socket.setTimeout(2500, () => finish(false));
+  });
+}
+
 function canConnect(address, signal) {
   const url = new URL(address);
   return new Promise(resolve => {
@@ -49,20 +68,20 @@ export async function waitForWindow(handle, signal, runId, onStage) {
   const end = () => lifetime.abort();
   handle.done.then(end, end);
   while (!until.aborted) {
-      const output = handle.collected.stdout?.readFrom(0).text ?? '';
-      const logs = (handle.collected.stderr?.readFrom(0).text ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
-      if (Date.now() >= delayedAt) onStage('windowDelayed');
-      else if (/\bFinished .*target|\bRunning .*target[\\/]/.test(logs)) onStage('waitingForWindow');
-      else if (/\b(?:Compiling|Building|Running DevCommand)\b/.test(logs)) onStage('compiling');
-      else if (/Running BeforeDevCommand/.test(logs)) onStage('startingFrontend');
-      const index = output.lastIndexOf(marker);
-      if (index >= 0) {
-        const line = output.slice(index + marker.length).split('\n');
-        if (line.length > 1 && line[0].trim() === '-') return {};
-        const url = line.length > 1 && previewCandidates(line[0])[0];
-        if (url) return { url };
-      }
-      await delay(250, undefined, { signal: until }).catch(() => {});
+    const output = handle.collected.stdout?.readFrom(0).text ?? '';
+    const logs = (handle.collected.stderr?.readFrom(0).text ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+    if (Date.now() >= delayedAt) onStage('windowDelayed');
+    else if (/\bFinished .*target|\bRunning .*target[\\/]/.test(logs)) onStage('waitingForWindow');
+    else if (/\b(?:Compiling|Building|Running DevCommand)\b/.test(logs)) onStage('compiling');
+    else if (/Running BeforeDevCommand/.test(logs)) onStage('startingFrontend');
+    const index = output.lastIndexOf(marker);
+    if (index >= 0) {
+      const line = output.slice(index + marker.length).split('\n');
+      if (line.length > 1 && line[0].trim() === '-') return {};
+      const url = line.length > 1 && previewCandidates(line[0])[0];
+      if (url) return { url };
+    }
+    await delay(250, undefined, { signal: until }).catch(() => {});
   }
 }
 
@@ -75,9 +94,12 @@ export async function waitForPreview(handle, signal, onDelayed) {
   const { stdout, stderr } = handle.collected;
   const candidates = new Set();
   while (!deadline.aborted) {
-    if (Date.now() >= delayedAt) onDelayed();
+    if (Date.now() >= delayedAt) onDelayed?.();
     for (const stream of [stdout, stderr]) {
-      for (const address of previewCandidates(stream?.readFrom(0).text ?? '')) candidates.add(address);
+      for (const address of previewCandidates(stream?.readFrom(0).text ?? '')) {
+        candidates.add(address);
+        if (candidates.size > 8) candidates.delete(candidates.values().next().value);
+      }
     }
     for (const address of candidates) {
       if (deadline.aborted) return;

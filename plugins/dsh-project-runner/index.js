@@ -50,6 +50,9 @@ export function apply(ctx) {
         }
         if (input.action === 'run' && typeof input.command === 'string' && input.command.length <= 40) {
           await runner.start(input.id, input.command);
+        } else if (input.action === 'recoverPreview' && input.sessionId && typeof input.runId === 'string'
+          && typeof input.command === 'string') {
+          await runner.recoverPreview(input.id, input.runId, input.command);
         } else if (input.action === 'stop') {
           await runner.stop(input.id);
         } else {

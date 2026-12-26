@@ -52,17 +52,25 @@ window.__ModuleLoader__.load({
 
     function watchSeats(ctx) {
       const cache = new Map();
+      const connection = ctx.get('connection').state;
+      const paused = () => document.hidden || lifetime.signal.aborted
+        || (connection && connection.getSnapshot() !== 'connected');
       const lifetime = new AbortController();
       let polling = false;
       let pending = false;
       const tick = async () => {
-        if (polling || lifetime.signal.aborted) return;
+        if (polling || paused()) return;
         polling = true;
         try {
           const seats = [...document.querySelectorAll('[data-dsh-turn-diff-seat]')];
+          const mounted = new Set(seats.map(seat => `${seat.dataset.sessionId}:${seat.dataset.turn}`));
+          for (const key of cache.keys()) if (!mounted.has(key)) cache.delete(key);
+          // An empty seat itself is display:none, so check its containing row.
+          const visible = seats.filter(seat => seat.parentElement?.getClientRects().length);
+          visible.sort((a, b) => Number(a.hasAttribute('data-settled')) - Number(b.hasAttribute('data-settled')));
           const t = ctx.locale.bind(NS);
-          for (const seat of seats) {
-            if (lifetime.signal.aborted) break;
+          for (const seat of visible) {
+            if (paused()) break;
             const { sessionId, turn: number } = seat.dataset;
             const turn = Number(number);
             if (!sessionId || !Number.isSafeInteger(turn) || turn < 1 || !seat.isConnected) continue;
@@ -71,6 +79,7 @@ window.__ModuleLoader__.load({
             let entry = cache.get(key);
             if (entry?.stats) renderBadge(seat, entry, t);
             if (entry?.settled !== settled || Date.now() >= entry.expires) {
+              let stats;
               try {
                 const response = await fetch('/api/dsh-turn-diff', {
                   method: 'POST',
@@ -78,19 +87,19 @@ window.__ModuleLoader__.load({
                   body: JSON.stringify({ sessionId, turn }),
                   signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)]),
                 });
-                if (response.ok) {
-                  const { stats } = await response.json();
-                  // Missing data is transient. A confirmed zero still clears reverted edits.
-                  const valid = validStats(stats);
-                  entry = { stats: valid ? stats : entry?.stats, settled: valid ? settled : entry?.settled,
-                    expires: Date.now() + (settled ? 5000 : 800) };
-                  cache.delete(key);
-                  cache.set(key, entry);
-                  if (cache.size > 128) cache.delete(cache.keys().next().value);
-                }
+                if (response.ok) stats = (await response.json()).stats;
               } catch {
                 // Keep the last result during a temporary connection failure.
               }
+              if (lifetime.signal.aborted) return;
+              const valid = validStats(stats);
+              const misses = valid ? 0 : (entry?.misses ?? 0) + 1;
+              const stable = settled && valid && entry?.settled && !entry.misses
+                && ['added', 'deleted', 'total', 'removedBundles'].every(k => entry.stats[k] === stats[k]);
+              const delay = !valid ? Math.min(settled ? 60_000 : 5000, 1000 * 2 ** misses)
+                : !settled ? 800 : stable ? Infinity : 5000;
+              entry = { stats: valid ? stats : entry?.stats, settled, misses, expires: Date.now() + delay };
+              cache.set(key, entry);
             }
             if (entry?.stats && !lifetime.signal.aborted && seat.isConnected
               && seat.dataset.sessionId === sessionId && seat.dataset.turn === number) renderBadge(seat, entry, t);
@@ -109,6 +118,7 @@ window.__ModuleLoader__.load({
         else void tick();
       }, { signal: lifetime.signal });
       const timer = setInterval(() => { void tick(); }, 900);
+      document.addEventListener('visibilitychange', () => void tick(), { signal: lifetime.signal });
       void tick();
       return () => {
         lifetime.abort();
@@ -119,7 +129,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['locale'],
+      inject: ['locale', 'connection'],
       apply(ctx) {
         ctx.effect(() => {
           const style = document.createElement('style');

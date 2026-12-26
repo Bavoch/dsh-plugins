@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { waitForPreview, waitForWindow } from './preview.js';
+import { previewRefused, waitForPreview, waitForWindow } from './preview.js';
 import { directDependencies, outputTail, prepareProject } from './prepare.js';
 
 const managers = ['npm', 'pnpm', 'yarn', 'bun'];
@@ -56,7 +56,8 @@ export async function detectCommand(cwd) {
     const dependencies = directDependencies(manifest);
     const explicitWindow = manifest.dsh?.readyWhen === 'window';
     const desktopScript = /\b(?:tauri\s+dev|electron(?:-vite|-forge)?)(?:\s|$)/i.test(manifest.scripts[script])
-      || dependencies.includes('electron') && !/^vite(?:\s|$)/.test(manifest.scripts[script]);
+      || dependencies.includes('electron') && (dependencies.includes('vite-plugin-electron')
+        || !/^vite(?:\s|$)/.test(manifest.scripts[script]));
     const watchWindow = !explicitWindow && process.platform === 'win32' && desktopScript;
     return { manager, managerVersion, nodeRange, script, waitForWindow: explicitWindow || watchWindow,
       watchWindow, dependencies, command: `${manager} run ${script}` };
@@ -113,11 +114,24 @@ export class ProjectRunner {
       detail: record?.detail,
       runId: record?.runId,
       stage: state === 'starting' ? record.stage : undefined,
-      elapsed: state === 'starting' ? Math.floor((Date.now() - record.startedAt) / 1000) : undefined,
+      elapsed: state === 'starting' && record.startedAt ? Math.floor((Date.now() - record.startedAt) / 1000) : undefined,
       desktop: record?.desktop,
       previewUrl: state === 'running' ? record.previewUrl : undefined,
       previewUnavailable: state === 'running' && record.previewUnavailable,
     };
+  }
+
+  async recoverPreview(id, runId, command) {
+    const record = this.records.get(id);
+    const current = () => this.records.get(id) === record && record?.state === 'running'
+      && record.runId === runId && record.command === command && !record.desktop && record.previewUrl;
+    if (!current() || !await previewRefused(record.previewUrl)) return;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    if (!current() || !await previewRefused(record.previewUrl) || !current()) return;
+    await this.stop(id);
+    if (this.records.get(id) !== record) return;
+    if (record.state !== 'stopped') throw new RunnerError('stopFailed', 409);
+    await this.start(id, command);
   }
 
   async start(id, expectedCommand) {

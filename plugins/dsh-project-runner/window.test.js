@@ -81,3 +81,24 @@ test('stopping during startup ignores late window notifications', { timeout: 500
   await app.done;
   assert.equal(app.status().state, 'stopped');
 });
+
+test('manual preview recovery restarts only the same refused web run', async () => {
+  const server = createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const runner = new ProjectRunner({}, {});
+  const record = { state: 'running', runId: 'current', command: 'npm run dev',
+    previewUrl: 'http://127.0.0.1:' + server.address().port };
+  runner.records.set('web', record);
+  const calls = [];
+  runner.stop = async id => { calls.push(id); record.state = 'stopped'; };
+  runner.start = async (id, command) => calls.push([id, command]);
+  const retry = () => runner.recoverPreview('web', 'current', record.command);
+  try { await retry(); } finally { server.close(); }
+  await runner.recoverPreview('web', 'old', record.command);
+  record.desktop = true;
+  await retry();
+  record.desktop = false;
+  assert.deepEqual(calls, []);
+  await retry();
+  assert.deepEqual(calls, ['web', ['web', 'npm run dev']]);
+});

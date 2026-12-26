@@ -45,7 +45,8 @@ window.__ModuleLoader__.load({
       for (const panel of document.querySelectorAll(panelSelector)) {
         if (panel.closest('[hidden], [aria-hidden="true"]')) continue;
         const sessionId = panel.dataset.sidebarRightSession;
-        for (const tabs of panel.querySelectorAll('[data-dockkit-strip] > [data-dockkit-strip-tabs]')) {
+        for (const tabs of panel.querySelectorAll('[data-dockkit-strip] [data-dockkit-strip-tabs]')) {
+          if (!sessionId || !tabs.dataset.dockkitStripTabs || tabs.closest('[data-sidebar-right-session]') !== panel) continue;
           if (tabs.closest('[hidden], [aria-hidden="true"]')) continue;
           targets.push({ tabs, sessionId, paneId: tabs.dataset.dockkitStripTabs });
         }
@@ -69,7 +70,8 @@ window.__ModuleLoader__.load({
         'data-window-drag-exclude': true,
         onClick: event => {
           event.stopPropagation();
-          if (!host.isConnected || sidebar.mounted.getSnapshot() !== sessionId) {
+          if (!host.isConnected || tabs.dataset.dockkitStripTabs !== paneId
+              || tabs.closest(panelSelector)?.dataset.sidebarRightSession !== sessionId || sidebar.mounted.getSnapshot() !== sessionId) {
             menus.notify(t('newTabFailed'));
             return;
           }
@@ -98,14 +100,15 @@ window.__ModuleLoader__.load({
           frame = 0;
           const next = visibleTabGroups();
           setTargets(current => current.length === next.length
-            && current.every((target, index) => target.tabs === next[index].tabs) ? current : next);
+            && current.every((target, index) => target.tabs === next[index].tabs
+              && target.sessionId === next[index].sessionId && target.paneId === next[index].paneId) ? current : next);
         };
         const observer = new MutationObserver(() => {
           if (!frame) frame = requestAnimationFrame(sync);
         });
         observer.observe(document.body, {
           childList: true, subtree: true, attributes: true,
-          attributeFilter: ['hidden', 'aria-hidden', 'data-sidebar-right-open'],
+          attributeFilter: ['hidden', 'aria-hidden', 'data-sidebar-right-open', 'data-sidebar-right-session', 'data-dockkit-strip-tabs'],
         });
         sync();
         return () => {
