@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session windows",
+    "description": "Choose “Pop out session” in a left-sidebar session menu to show several native conversations with live state. Drag title bars to arrange them and use “Return to main” to open a session normally. The entry is available only in the session’s More menu. Popping out the current main session opens the window navigation page; selecting the same sidebar session also returns it, avoiding duplicate editors. Window placement lasts for this page only and resets on reload."
+  }
+}

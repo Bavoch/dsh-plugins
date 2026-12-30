@@ -149,7 +149,8 @@ window.__ModuleLoader__.load({
     const ROW = '[role="treeitem"][data-row-key^="session:"]';
     const STOPPED_PROJECTION = 'projectIconsLatestTurnStopped';
     const STOPPED_ATTRIBUTE = 'data-rsr-stopped';
-    const STOPPED_ROW = `${ROW}:not([aria-description]):has(> :first-child[${STOPPED_ATTRIBUTE}])`
+    // Recolour only Harness's unread marker. A stopped turn alone is not unread.
+    const STOPPED_ROW = `${ROW}:not([aria-description]):has(> :first-child[${STOPPED_ATTRIBUTE}] > [data-state="done"])`
       + ':not(:has(> :first-child [data-state]:not([data-state="done"])))';
     const STOPPED_CELL = `${STOPPED_ROW} > :first-child`;
     /** One workspace (project) row; its leading cell holds the folder glyph. */
@@ -368,10 +369,9 @@ ${ROW} > :first-child:has([data-state]) > [data-state] { flex: none; }
 ${ROW}:has([data-state]:not([data-state="idle"])) > :nth-child(3),
 ${STOPPED_ROW} > :nth-child(3) { display: none !important; }
 
-/* 4. Keep the row's trailing controls ahead of the unread dot. */
-${ROW} > :nth-child(4) { order: 8; }
-
-/* 5. The hover strip can replace the other status markers in place. */
+/* Keep actions at the trailing edge. Dots take space from the title, never
+   from the buttons, including when the menu stays open after pointer leave. */
+${ROW} > :nth-child(4),
 ${ROW} > :nth-child(5) { order: 10; }
 
 /* 6. The unread and stopped dots remain visible beside hover actions. */
@@ -396,6 +396,18 @@ ${STOPPED_CELL} > [data-state="done"] ~ span { display: none; }
    hover strip own the trailing edge, and a timestamp beside them reads as
    clutter. This also covers rows whose marker was hidden by rule 6. */
 ${ROW}:hover > :nth-child(3) { display: none !important; }
+
+/* Keep React's title and rename handlers intact during catalog recovery. */
+${ROW} > :nth-child(2)[data-rsr-last-title] {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+${ROW} > :nth-child(2)[data-rsr-last-title] > * { display: none; }
+${ROW} > :nth-child(2)[data-rsr-last-title]::before {
+  content: attr(data-rsr-last-title);
+}
 
 /* The project icon cell, painted as a pseudo-element.
    It used to be a DOM node appended into the row, but a row is a React element
@@ -701,7 +713,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
     }
 
     return {
-      inject: ['sessions', 'workspaces', 'slots', 'locale'],
+      inject: ['sessions', 'workspaces', 'slots', 'locale', 'connection'],
       apply(ctx) {
         ctx.effect(() => {
           const style = document.createElement('style');
@@ -746,7 +758,9 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
           const written = new WeakMap();
           const nativeMenuArtwork = new Map();
           const sessionService = ctx.get('sessions');
+          const connection = ctx.get('connection').state;
           const projectionReads = new Set();
+          const lastTitles = new Map();
           let disposed = false;
           /**
            * Artwork results, keyed by project path (and `session\0<id>`), each an
@@ -762,6 +776,24 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
            * than RETRY_MS, letting the row heal on the next reconcile pass.
            */
           const iconCache = new Map();
+          // The desktop bridge forwards each concurrent fetch to a local socket.
+          // Bound cold-list fan-out even when every row has a different project.
+          const pendingIcons = [];
+          const iconLifetime = new AbortController();
+          let activeIcons = 0;
+          const drainIcons = () => {
+            if (connection && connection.getSnapshot() !== 'connected') return;
+            while (!disposed && activeIcons < 4 && pendingIcons.length) {
+              const { url, resolve } = pendingIcons.shift();
+              activeIcons++;
+              fetch(url, { credentials: 'same-origin',
+                signal: AbortSignal.any([iconLifetime.signal, AbortSignal.timeout(10_000)]) })
+                .then(response => response.ok ? response.blob() : null)
+                .then(blob => resolve(blob && !disposed ? URL.createObjectURL(blob) : null))
+                .catch(() => resolve(null))
+                .finally(() => { activeIcons--; drainIcons(); });
+            }
+          };
           /** How long a failed (no-icon) lookup is trusted before retrying. */
           const RETRY_MS = 15_000;
 
@@ -776,15 +808,16 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
             const hit = iconCache.get(key);
             if (hit !== undefined) {
               // Reuse a success, or a failure that is still fresh.
-              if (hit.ok || now - hit.settledAt < RETRY_MS) return hit.promise;
+              if (hit.pending || hit.ok || now - hit.settledAt < RETRY_MS) return hit.promise;
             }
-            const entry = { promise: null, settledAt: now, ok: false };
-            entry.promise = fetch(url, { credentials: 'same-origin' })
-              .then((response) => (response.ok ? response.blob() : null))
-              .then((blob) => (blob === null ? null : URL.createObjectURL(blob)))
-              .catch(() => null)
+            const entry = { promise: null, settledAt: now, ok: false, pending: true };
+            entry.promise = new Promise(resolve => {
+              pendingIcons.push({ url, resolve });
+              drainIcons();
+            })
               .then((result) => {
                 entry.ok = result !== null;
+                entry.pending = false;
                 entry.settledAt = Date.now();
                 return result;
               });
@@ -819,6 +852,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
 
           /** Reset every project-icon property on one row. */
           const clearRow = (row) => {
+            row.children[1]?.removeAttribute('data-rsr-last-title');
             row.firstElementChild?.removeAttribute(STOPPED_ATTRIBUTE);
             row.removeAttribute('data-rsr-brand');
             row.style.removeProperty('--rsr-url');
@@ -845,6 +879,12 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
           const reconcile = () => {
             const workspaces = ctx.get('workspaces').list.getSnapshot();
             const sessions = sessionService.list.getSnapshot();
+            const connected = !connection || connection.getSnapshot() === 'connected';
+            if (connected && sessions.phase === 'ready') {
+              for (const id of lastTitles.keys()) {
+                if (!sessions.byId[id]) lastTitles.delete(id);
+              }
+            }
             // A Session outside every Workspace is DSH's own "no project" case.
             // Only trust it once the Workspace list has actually arrived, or
             // every row would read as ungrouped during the first paint.
@@ -856,6 +896,19 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
               const workspace = workspaceForSession(workspaces, sessionId);
               const summary = sessions.byId[sessionId];
               const projection = sessions.projectionsBySession[sessionId];
+              // Harness clears projection values before fetching the new list.
+              // Keep only a display fallback, never write it back to the session.
+              const titleCell = row.children[1];
+              if (summary?.title) lastTitles.set(sessionId, summary.title);
+              else if (connected && sessions.phase === 'ready' && (summary?.blank || projection?.state === 'ready')) {
+                lastTitles.delete(sessionId);
+              }
+              const fallback = !summary?.title && !summary?.blank && lastTitles.get(sessionId);
+              if (titleCell && fallback && !titleCell.querySelector('input,[contenteditable]')) {
+                if (titleCell.getAttribute('data-rsr-last-title') !== fallback) {
+                  titleCell.setAttribute('data-rsr-last-title', fallback);
+                }
+              } else titleCell?.removeAttribute('data-rsr-last-title');
               const stopped = projection?.values[STOPPED_PROJECTION];
               const cell = row.firstElementChild;
               if (stopped === true && !summary?.running) {
@@ -865,9 +918,10 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
                 cell?.removeAttribute(STOPPED_ATTRIBUTE);
               }
 
-              // Older sessions may have no cached value for this projection yet.
-              // Read those rows through Harness without opening their conversations.
-              if (stopped === undefined && summary && !summary.blank && !summary.running
+              // Only an unread completion dot can use the stopped-turn marker.
+              // Each requested session is automatically re-read on every reconnect.
+              if (connected && sessions.phase === 'ready' && stopped === undefined && summary && !summary.blank && !summary.running
+                && cell?.querySelector(':scope > [data-state="done"]')
                 && !row.hasAttribute('aria-description') && (projection?.state ?? 'idle') === 'idle'
                 && projectionReads.size < 2 && !projectionReads.has(sessionId)) {
                 projectionReads.add(sessionId);
@@ -876,6 +930,7 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
                   if (!disposed) schedule();
                 });
               }
+              if (!connected) continue;
               const projectPath = workspace?.path ?? summary?.cwd;
               const label = workspace?.title ?? summary?.title ?? sessionId;
               const hasPath = projectPath !== undefined && projectPath !== '';
@@ -1022,19 +1077,31 @@ ${WORKSPACE_ROW}[${WORKSPACE_ARTWORK}] > :first-child > svg { display: none !imp
           // Row components remount on list changes; observe only structural
           // changes so the icon follows rows that appear without a catalog tick
           // (expanding a project, reveal-after-search, drag settle).
-          const observer = new MutationObserver(schedule);
+          const targets = `${ROW}, ${WORKSPACE_ROW}, [role="menu"]`;
+          const observer = new MutationObserver(records => {
+            for (const { target, addedNodes } of records) {
+              if (target.closest?.(targets)) return schedule();
+              for (const node of addedNodes) {
+                if (node.nodeType === 1 && (node.matches(targets) || node.querySelector(targets))) return schedule();
+              }
+            }
+          });
           observer.observe(document.body, { childList: true, subtree: true });
 
           const stopSessions = sessionService.list.subscribe(schedule);
+          const stopConnection = connection?.subscribe(() => { drainIcons(); schedule(); });
           const stopWorkspaces = ctx.get('workspaces').list.subscribe(schedule);
           schedule();
 
           return () => {
             disposed = true;
+            iconLifetime.abort();
+            for (const { resolve } of pendingIcons.splice(0)) resolve(null);
             if (frame !== 0) cancelAnimationFrame(frame);
             if (retryTimer !== 0) clearTimeout(retryTimer);
             observer.disconnect();
             stopSessions();
+            stopConnection?.();
             stopWorkspaces();
             for (const { image } of nativeMenuArtwork.values()) image.remove();
             nativeMenuArtwork.clear();

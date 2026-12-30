@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { projectDomain } from './project-tasks.js';
+import { createProjectDomain } from './project-tasks.js';
 import { apply } from './index.js';
 
 test('project route stores new task through the actual Harness domain schema', async () => {
+ const projectDomain = createProjectDomain();
  const records = new Map(), cleanups = []; let route, sent;
  const table = { entries:()=>records.entries(), get:id=>records.get(id),
   put:async(id,value)=>records.set(id,projectDomain.tables.tasks.valueSchema.parse(value)) };

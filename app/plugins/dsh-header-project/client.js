@@ -36,8 +36,7 @@ window.__ModuleLoader__.load({
     // Hide the shipped current-crumb text so only our project icon + name shows.
     // `.crumbCurrent` appears only on the current Session breadcrumb title.
     const STYLE = `
-[data-conversation-header-leading] [class*="crumbCurrent"],
-[class*="titleRow"] [class*="crumbCurrent"] {
+[class*="crumbCurrent"]:has(~ [data-dsh-header-project]) {
   display: none !important;
 }
 [data-dsh-header-project] {
