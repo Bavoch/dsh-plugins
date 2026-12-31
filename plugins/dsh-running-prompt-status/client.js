@@ -22,8 +22,8 @@ window.__ModuleLoader__.load({
     const HAS_TITLE_TEXT = `:has(> ${TITLE_BODY} > [data-message-bubble])`;
     const TEXT_LAYOUT = `${TITLE_LAYOUT}${HAS_TITLE_TEXT}`;
     const IMAGE_TEXT_LAYOUT = `${IMAGE_LAYOUT}${HAS_TITLE_TEXT}`;
-    const TITLE_WITH_ACTIONS = `[data-dsh-user-title]:is(:hover:not(:has([data-message-attachments]:hover, ${TITLE_ELAPSED}:hover)), :has(${TITLE_ACTIONS} :focus-visible))`;
-    const ACTIVE_TITLE_LAYOUT = `:is(${TITLE_WITH_ACTIONS}${TITLE_LAYOUT}, ${TITLE_WITH_ACTIONS} ${TITLE_LAYOUT})`;
+    const TITLE_CARD = '[data-dsh-task-metadata]';
+    const ACTIVE_TITLE = `[data-dsh-user-title]:has(${TITLE_CARD}:hover, ${TITLE_BODY}:hover, ${TITLE_ACTIONS}:hover):not(:has([data-message-attachments]:hover))`;
     const CSS_TIME = 'dsh-sp-title-time';
     const MAIN_SCROLL = '[data-slot="main.conversation"] [data-conversation-scroll]';
     const CHAT_COLUMN = '[data-chat-flow]:not([data-step-process-content])';
@@ -116,12 +116,18 @@ ${MAIN_SCROLL} [data-dsh-user-title] {
   text-decoration: underline;
 }
 [data-dsh-user-title] {
+  anchor-scope: --dsh-user-card;
   --dsh-task-title-padding: 12px;
   --dsh-task-title-radius: 20px;
   position: relative !important; top: auto; z-index: 0; flex: none;
   width: var(--dsh-user-title-width) !important; max-width: none !important;
-  align-self: center; box-sizing: border-box; margin-block: 8px 4px !important;
+  align-self: center; box-sizing: border-box; margin-block: 8px 0 !important;
   text-align: left;
+}
+/* Keep the first reply close to the title, including a collapsed process row. */
+[data-dsh-user-title] + :is([data-chat-flow-kind="turn-process"], [data-chat-group-part="response"], [data-chat-flow-kind="assistant-step"]),
+[data-dsh-user-title] ~ [data-chat-flow-kind="turn-process"]:is([data-dsh-turn-hidden], :has([data-dsh-execution-seat][data-quiet])) + [data-chat-group-part="response"] {
+  --dsh-chat-flow-gap: 6px !important;
 }
 /* 吸顶标题覆盖正文，层级低于 DSH 的输入区（9）。 */
 [data-dsh-user-title][data-dsh-task-pinned] { z-index: 8; }
@@ -130,13 +136,16 @@ ${MAIN_SCROLL} [data-dsh-user-title] {
 }
 ${TITLE_LAYOUT} {
   position: relative;
-  display: grid;
+  /* Native userRow can load after this stylesheet. Its flex layout collapses
+     the empty background layer and pushes the action bar onto a third row. */
+  display: grid !important;
   grid-template:
     "before before before" auto
     ". text ." auto
     "elapsed elapsed elapsed" auto
     / var(--dsh-task-title-padding) minmax(0, 1fr) var(--dsh-task-title-padding);
-  align-items: center;
+  align-items: center !important;
+  gap: 0 !important;
   width: 100%;
 }
 ${TITLE_LAYOUT} > ${TITLE_LEADING} { grid-area: before; }
@@ -147,20 +156,22 @@ ${TITLE_ELAPSED} { display: inline-flex; align-items: baseline; flex-wrap: nowra
   padding-inline-end: 4px; background-color: var(--dsw-alias-card-fill); border-radius: 4px;
 }
 ${TITLE_ELAPSED}:empty { display: none; }
-${TEXT_LAYOUT}::before {
-  content: '';
+/* Keep the card padding hoverable without including the elapsed/diff row. */
+${TEXT_LAYOUT} > ${TITLE_CARD} {
+  anchor-name: --dsh-user-card;
+  display: block;
+  order: -1;
   grid-area: text-start / 1 / text-end / -1;
-  align-self: stretch;
-  background-color: var(--dsw-alias-card-fill);
+  place-self: stretch;
+  background-color: var(--dsw-alias-card-fill, var(--dsw-specific-bubble));
   border-radius: var(--dsh-task-title-radius);
-  pointer-events: none;
 }
 ${TEXT_LAYOUT}:not(${IMAGE_LAYOUT}) > ${TITLE_BODY},
 ${IMAGE_TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] {
   position: relative;
   margin-block: var(--dsh-task-title-padding);
 }
-[data-dsh-user-title] [data-message-bubble] {
+${TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
   background: none !important; border: 0 !important; border-radius: 0 !important;
   padding: 0 !important; width: 100% !important; max-width: none !important;
@@ -174,17 +185,30 @@ ${IMAGE_TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] {
   font-size: 14px; line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere;
   overflow: auto; overscroll-behavior: contain;
 }
-${TITLE_LAYOUT} > ${TITLE_ACTIONS} {
-  grid-area: elapsed;
-  justify-self: end;
-  align-self: center;
-  margin: 0 4px 0 0 !important;
+/* The host can render actions beside the content slot, outside its grid. */
+[data-dsh-user-title] ${TITLE_ACTIONS} {
+  position: absolute !important;
+  position-anchor: --dsh-user-card;
+  inset: 8px 6px auto auto !important;
+  top: calc(anchor(top, 0px) + var(--dsh-task-title-padding) - 2px) !important;
+  right: calc(anchor(right, 0px) + 6px) !important;
+  width: max-content;
+  margin: 0 !important;
+  z-index: 2;
+  visibility: hidden !important;
   opacity: 0 !important;
-  pointer-events: none;
+  pointer-events: none !important;
   transition: none !important;
 }
+/* Reserve the copy hit area even when hidden so hovering never reflows text. */
+${TEXT_LAYOUT}, ${IMAGE_TEXT_LAYOUT} {
+  grid-template-columns: var(--dsh-task-title-padding) minmax(0, 1fr) calc(40px + var(--dsh-content-font-delta, 0px));
+}
 [data-dsh-user-title] ${TITLE_ACTIONS} > span { display: none; }
-${ACTIVE_TITLE_LAYOUT} > ${TITLE_ACTIONS} { opacity: 1 !important; pointer-events: auto; }
+${ACTIVE_TITLE} ${TITLE_ACTIONS},
+[data-dsh-user-title]:not(:has([data-message-bubble])):has([data-message-attachments]:hover) ${TITLE_ACTIONS} {
+  visibility: visible !important; opacity: 1 !important; pointer-events: auto !important;
+}
 [data-dsh-task-metadata] { display: contents; }
 .${CSS_TIME} {
   display: block; margin-block-start: 3px; padding-inline: 4px;
@@ -266,12 +290,12 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] {
   min-width: 0;
   width: auto !important;
 }
-${IMAGE_TEXT_LAYOUT}::before,
-${IMAGE_TEXT_LAYOUT} > :is(${TITLE_ACTIONS}, ${TITLE_ELAPSED}),
+${IMAGE_TEXT_LAYOUT} > ${TITLE_CARD},
+${IMAGE_TEXT_LAYOUT} > ${TITLE_ELAPSED},
 ${IMAGE_TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] {
   translate: var(--dsh-task-title-translate, none);
 }
-${IMAGE_TEXT_LAYOUT}::before,
+${IMAGE_TEXT_LAYOUT} > ${TITLE_CARD},
 ${IMAGE_TEXT_LAYOUT} > ${TITLE_ELAPSED},
 ${IMAGE_TEXT_LAYOUT} > ${TITLE_BODY} > [data-message-bubble] { z-index: 1; }
 ${IMAGE_LAYOUT} > ${TITLE_BODY} > [data-message-attachments] {
@@ -358,6 +382,10 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
       return `${hours > 0 ? `${hours}${t('unit.hour')}` : ''}`
         + `${total >= 60 ? `${minutes}${t('unit.minute')}` : ''}${total % 60}${t('unit.second')}`;
     };
+
+    function announceDiffSeat(seat) {
+      if (seat) seat.dispatchEvent(new Event('dsh-turn-diff-mounted', { bubbles: true }));
+    }
 
     function NativeTitles({ useChat, useSession, useSessionStatus, sessionId, t }) {
       const timeline = useChat(snapshot => snapshot.timeline);
@@ -839,9 +867,10 @@ ${IMAGE_LAYOUT} > ${TITLE_BODY} > :not([data-message-bubble], [data-message-atta
               className: 'dsh-sp-status-announcement', 'data-phase': phase,
               role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true',
             }, label), record.host, `${record.key}-status`),
-            elapsed !== undefined && createPortal(h(React.Fragment, null,
-              h('span', { className: CSS_TIME }, elapsed),
+            !echo && createPortal(h(React.Fragment, null,
+              elapsed !== undefined && h('span', { className: CSS_TIME }, elapsed),
               h('span', {
+                key: `${sessionId}:${record.turn}`, ref: announceDiffSeat,
                 'data-dsh-turn-diff-seat': '',
                 'data-session-id': sessionId,
                 'data-turn': record.turn,

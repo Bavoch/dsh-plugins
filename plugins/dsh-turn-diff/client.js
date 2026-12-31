@@ -18,14 +18,23 @@ window.__ModuleLoader__.load({
 [data-dsh-turn-diff-none] { color: var(--dsw-alias-label-caption, var(--dsw-alias-label-secondary)); }
 `;
 
-    function renderBadge(seat, stats, t) {
+    function validStats(stats) {
+      return stats != null && [stats.added, stats.deleted, stats.total].every(value => Number.isFinite(value) && value >= 0);
+    }
+
+    function renderBadge(seat, entry, t) {
+      const { stats } = entry;
       // The title plugin owns the seat and the clock. Only manage the seat's contents.
-      const known = stats != null && [stats.added, stats.deleted, stats.total].every(value => Number.isFinite(value) && value >= 0);
-      const hasLines = known && (stats.added > 0 || stats.deleted > 0);
-      const removed = known && Number.isSafeInteger(stats.removedBundles) && stats.removedBundles > 0;
-      if (!known || (!hasLines && !removed && stats.total === 0)) { seat.replaceChildren(); return; }
+      const hasLines = stats.added > 0 || stats.deleted > 0;
+      const removed = Number.isSafeInteger(stats.removedBundles) && stats.removedBundles > 0;
+      const unchanged = !hasLines && !removed && stats.total === 0;
+      if (unchanged && (!entry.settled || !seat.hasAttribute('data-settled'))) {
+        if (seat.firstChild) seat.replaceChildren();
+        return;
+      }
       const text = hasLines ? `+${stats.added} -${stats.deleted}`
-        : removed ? t('removed', { count: stats.removedBundles }) : t('files', { count: stats.total });
+        : removed ? t('removed', { count: stats.removedBundles })
+        : unchanged ? t('none') : t('files', { count: stats.total });
       if (seat.firstElementChild?.dataset.dshTurnDiff === text) return;
       const badge = document.createElement('span');
       badge.dataset.dshTurnDiff = text;
@@ -43,25 +52,34 @@ window.__ModuleLoader__.load({
 
     function watchSeats(ctx) {
       const cache = new Map();
+      const connection = ctx.get('connection').state;
+      const paused = () => document.hidden || lifetime.signal.aborted
+        || (connection && connection.getSnapshot() !== 'connected');
       const lifetime = new AbortController();
       let polling = false;
+      let pending = false;
       const tick = async () => {
-        if (polling || lifetime.signal.aborted) return;
+        if (polling || paused()) return;
         polling = true;
         try {
           const seats = [...document.querySelectorAll('[data-dsh-turn-diff-seat]')];
-          const current = new Set(seats.map(seat => `${seat.dataset.sessionId}:${seat.dataset.turn}`));
-          for (const key of cache.keys()) if (!current.has(key)) cache.delete(key);
+          const mounted = new Set(seats.map(seat => `${seat.dataset.sessionId}:${seat.dataset.turn}`));
+          for (const key of cache.keys()) if (!mounted.has(key)) cache.delete(key);
+          // An empty seat itself is display:none, so check its containing row.
+          const visible = seats.filter(seat => seat.parentElement?.getClientRects().length);
+          visible.sort((a, b) => Number(a.hasAttribute('data-settled')) - Number(b.hasAttribute('data-settled')));
           const t = ctx.locale.bind(NS);
-          for (const seat of seats) {
-            if (lifetime.signal.aborted) break;
+          for (const seat of visible) {
+            if (paused()) break;
             const { sessionId, turn: number } = seat.dataset;
             const turn = Number(number);
-            if (!sessionId || !Number.isSafeInteger(turn) || turn < 1 || !seat.parentElement?.getClientRects().length) continue;
+            if (!sessionId || !Number.isSafeInteger(turn) || turn < 1 || !seat.isConnected) continue;
             const key = `${sessionId}:${turn}`;
             const settled = seat.hasAttribute('data-settled');
             let entry = cache.get(key);
+            if (entry?.stats) renderBadge(seat, entry, t);
             if (entry?.settled !== settled || Date.now() >= entry.expires) {
+              let stats;
               try {
                 const response = await fetch('/api/dsh-turn-diff', {
                   method: 'POST',
@@ -69,23 +87,38 @@ window.__ModuleLoader__.load({
                   body: JSON.stringify({ sessionId, turn }),
                   signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)]),
                 });
-                if (response.ok) {
-                  const { stats } = await response.json();
-                  entry = { stats, settled, expires: Date.now() + (settled ? 5000 : 800) };
-                  cache.set(key, entry);
-                }
+                if (response.ok) stats = (await response.json()).stats;
               } catch {
                 // Keep the last result during a temporary connection failure.
               }
+              if (lifetime.signal.aborted) return;
+              const valid = validStats(stats);
+              const misses = valid ? 0 : (entry?.misses ?? 0) + 1;
+              const stable = settled && valid && entry?.settled && !entry.misses
+                && ['added', 'deleted', 'total', 'removedBundles'].every(k => entry.stats[k] === stats[k]);
+              const delay = !valid ? Math.min(settled ? 60_000 : 5000, 1000 * 2 ** misses)
+                : !settled ? 800 : stable ? Infinity : 5000;
+              entry = { stats: valid ? stats : entry?.stats, settled, misses, expires: Date.now() + delay };
+              cache.set(key, entry);
             }
-            if (entry && !lifetime.signal.aborted && seat.isConnected
-              && seat.dataset.sessionId === sessionId && seat.dataset.turn === number) renderBadge(seat, entry.stats, t);
+            if (entry?.stats && !lifetime.signal.aborted && seat.isConnected
+              && seat.dataset.sessionId === sessionId && seat.dataset.turn === number) renderBadge(seat, entry, t);
           }
         } finally {
           polling = false;
+          if (pending) { pending = false; void tick(); }
         }
       };
+      document.addEventListener('dsh-turn-diff-mounted', event => {
+        const seat = event.target;
+        if (!seat.matches?.('[data-dsh-turn-diff-seat]')) return;
+        const entry = cache.get(`${seat.dataset.sessionId}:${seat.dataset.turn}`);
+        if (entry?.stats) renderBadge(seat, entry, ctx.locale.bind(NS));
+        if (polling) pending = true;
+        else void tick();
+      }, { signal: lifetime.signal });
       const timer = setInterval(() => { void tick(); }, 900);
+      document.addEventListener('visibilitychange', () => void tick(), { signal: lifetime.signal });
       void tick();
       return () => {
         lifetime.abort();
@@ -96,7 +129,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['locale'],
+      inject: ['locale', 'connection'],
       apply(ctx) {
         ctx.effect(() => {
           const style = document.createElement('style');
@@ -107,8 +140,8 @@ window.__ModuleLoader__.load({
         }, 'turn-diff: styles');
 
         ctx.effect(() => {
-          const zh = ctx.locale.register(NS, 'zh', { files: '修改 {count} 个文件', removed: '移除 {count} 个插件' });
-          const en = ctx.locale.register(NS, 'en', { files: '{count} files changed', removed: '{count} plugins removed' });
+          const zh = ctx.locale.register(NS, 'zh', { none: '未修改代码', files: '修改 {count} 个文件', removed: '移除 {count} 个插件' });
+          const en = ctx.locale.register(NS, 'en', { none: 'No code changes', files: '{count} files changed', removed: '{count} plugins removed' });
           return () => { en(); zh(); };
         }, 'turn-diff: locales');
 

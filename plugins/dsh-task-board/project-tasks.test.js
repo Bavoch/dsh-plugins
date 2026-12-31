@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { installProjectTasks } from './project-tasks.js';
 import { publicConversation, parseRelated, parseContinuation, selectedContext } from './project-context.js';
 
 test('only public messages and known same-project task IDs are used as context', () => {
@@ -19,17 +19,6 @@ test('only public messages and known same-project task IDs are used as context',
 });
 
 test('new tasks use independent sessions and preserve uncertain admissions without resending', async () => {
-  const schema = { nullable() { return this; }, optional() { return this; } };
-  globalThis.__dshProjectTest = {
-    z: { object: () => schema, string: () => schema, number: () => schema, enum: () => schema, array: () => schema },
-    defineDomain: x => x, domainTable: x => x,
-  };
-  const file = new URL('./project-tasks.js', import.meta.url);
-  let source = await readFile(file, 'utf8');
-  source = source.replace("import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain';", 'const { defineDomain, domainTable } = globalThis.__dshProjectTest;')
-    .replace("import { z } from 'zod';", 'const { z } = globalThis.__dshProjectTest;')
-    .replace("from './project-context.js'", `from '${new URL('./project-context.js', import.meta.url).href}'`);
-  const { installProjectTasks } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
   const saved = new Map(), events = new Map(), sent = [], cleanup = [];
   let route, count = 0, fail = false;
   const table = { entries: () => saved.entries(), get: id => saved.get(id), put: async (id, task) => saved.set(id, structuredClone(task)) };
@@ -45,7 +34,7 @@ test('new tasks use independent sessions and preserve uncertain admissions witho
     connection: { fetch: { register: value => { route = value; return () => {}; } } },
     effect: fn => { const value = fn(); if (value) cleanup.push(value); }, llm: {},
   };
-  await installProjectTasks(ctx);
+  await installProjectTasks(ctx, { name: 'test' });
   const post = async body => route.fetch(new Request('http://local/api', { method: 'POST', body: JSON.stringify(body) }));
   try {
     assert.equal((await post({ action: 'start', id: 'a', workspaceId: 'w', prompt: '任务一', related: [] })).status, 200);
@@ -68,5 +57,5 @@ test('new tasks use independent sessions and preserve uncertain admissions witho
     fail = false;
     assert.equal((await post({ action: 'start', id: 'c', workspaceId: 'w', prompt: '任务三' })).status, 409);
     assert.equal(sent.length, 4);
-  } finally { for (const fn of cleanup.reverse()) await fn(); delete globalThis.__dshProjectTest; }
+  } finally { for (const fn of cleanup.reverse()) await fn(); }
 });
