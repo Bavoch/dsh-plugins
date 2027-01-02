@@ -1,6 +1,11 @@
 # DeepSeek Harness 个人插件集
 
-这是我按自己的使用习惯为 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 写的一组插件。它们主要用来简化工作区切换、长对话阅读和任务进展查看，也补上了额度显示、网页元素引用等我用得上的功能。每个插件都可以按需启用。
+> [!NOTE]
+> **本项目 100% 由 AI 开发。** 测试尚未覆盖所有使用场景，你可能会遇到 Bug 或兼容性问题。提交截图或日志前，请先隐去密钥和私人对话。
+>
+> 如果你遇到问题，欢迎[提交 Issue](https://github.com/Bavoch/dsh-plugins/issues)，附上使用环境和复现步骤。
+
+这是一组按我的使用习惯为 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 开发的插件。它们主要用来简化工作区切换、长对话阅读和任务进展查看，也补上了额度显示、网页元素引用等我用得上的功能。每个插件都可以按需启用。
 
 ## 插件一览
 
